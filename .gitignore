@@ -1,0 +1,21 @@
+# 本地設定檔（可能含資料庫密碼或 API 授權碼，禁止版本控制）
+config/config.local.php
+
+# 原始匯入檔案（僅保留資料夾佔位檔）
+database/raw/*
+!database/raw/.gitkeep
+
+# 大型資料庫備份與快照檔（不進版控；schema.sql 與 migration_*.sql 維持追蹤）
+database/port_db_before_*.sql
+database/port_db_latest.sql
+database/port_db_*.sql
+
+# 日誌、lock 與暫存檔
+logs/
+*.log
+*.lock
+*.tmp_*
+.tmp_*
+*.tmp
+.DS_Store
+Thumbs.db

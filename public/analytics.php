@@ -1,0 +1,1128 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/../config/config.php';
+require_once __DIR__ . '/../includes/helpers.php';
+require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/db.php';
+require_once __DIR__ . '/../includes/marine_helpers.php';
+
+start_session();
+
+$includeChartJs = true;
+$pageTitle = '雙港營運統計';
+
+$dbError = null;
+$years = [];
+$selectedYear = (int) date('Y');
+$monthlyRows = [];
+$longTermRows = [];
+$berthRows = [];
+$cwaComparison = null;
+
+try {
+    $pdo = db();
+
+    // 動態讀取可選年度
+    $stmt = $pdo->prepare('SELECT DISTINCT stat_year FROM v_port_monthly_kpi ORDER BY stat_year DESC');
+    $stmt->execute();
+    foreach ($stmt->fetchAll() as $yearRow) {
+        $years[] = (int) $yearRow['stat_year'];
+    }
+
+    $requestedYear = trim((string) ($_GET['year'] ?? ''));
+    if ($requestedYear !== '' && ctype_digit($requestedYear) && in_array((int) $requestedYear, $years, true)) {
+        $selectedYear = (int) $requestedYear;
+    } elseif ($years !== []) {
+        $selectedYear = $years[0];
+    }
+
+    if ($years !== []) {
+        $stmt = $pdo->prepare(
+            'SELECT id, port_id, port_code, port_name, stat_year, stat_month,
+                    vessel_calls, gross_tonnage_total, container_teu, cargo_throughput_mt,
+                    gate_vehicles, cruise_passengers, teu_mom_pct, cargo_mom_pct,
+                    teu_port_rank, data_source
+               FROM v_port_monthly_kpi
+              WHERE stat_year = :stat_year
+              ORDER BY stat_month ASC, port_code ASC'
+        );
+        $stmt->bindValue(':stat_year', $selectedYear, PDO::PARAM_INT);
+        $stmt->execute();
+        $monthlyRows = $stmt->fetchAll();
+    }
+
+    // 郵輪旅客（8366）與門哨車輛（43488／43479）長期月序列（僅 TWKHH／TWKEL）
+    $stmt = $pdo->prepare(
+        "SELECT port_code, stat_year, stat_month, cruise_passengers, gate_vehicles
+           FROM v_port_monthly_kpi
+          WHERE port_code IN ('TWKHH', 'TWKEL')
+          ORDER BY stat_year ASC, stat_month ASC, port_code ASC"
+    );
+    $stmt->execute();
+    $longTermRows = $stmt->fetchAll();
+
+    // 核准排程時數前 10 名碼頭
+    $stmt = $pdo->prepare(
+        'SELECT berth_id, port_id, port_name, berth_code, berth_name, category,
+                length_m, depth_m, berth_status, approved_alloc_count, reserved_hours
+           FROM v_berth_utilization
+          ORDER BY reserved_hours DESC, berth_code ASC
+          LIMIT :limit'
+    );
+    $stmt->bindValue(':limit', 10, PDO::PARAM_INT);
+    $stmt->execute();
+    $berthRows = $stmt->fetchAll();
+
+    // 階段 7C-2：中央氣象署即時海況／潮位實測對照（獨立 try/catch，不影響既有統計）
+    $cwaComparison = marine_comparison_data($pdo);
+} catch (Throwable $e) {
+    $dbError = $e->getMessage();
+}
+
+$monthLabels = [];
+for ($month = 1; $month <= 12; $month++) {
+    $monthLabels[] = $month . '月';
+}
+
+$series = [
+    'TWKHH' => [
+        'name' => '高雄港',
+        'color' => '#1d6fa5',
+        'teu' => array_fill(0, 12, null),
+        'mom' => array_fill(0, 12, null),
+        'cargo' => array_fill(0, 12, null),
+    ],
+    'TWKEL' => [
+        'name' => '基隆港',
+        'color' => '#2a9d8f',
+        'teu' => array_fill(0, 12, null),
+        'mom' => array_fill(0, 12, null),
+        'cargo' => array_fill(0, 12, null),
+    ],
+];
+
+// 貨物吞吐量（8369）未發布判定：data_source 不含 8369 且 cargo_throughput_mt 為 0（或 NULL）
+// 例：TWPORT_8365_8368 的 2026-09、2026-10 為尚未發布，不可當成實際 0 吞吐量。
+$cargoUnpublishedFlags = [];
+foreach ($monthlyRows as $row) {
+    $sourceKey = (string) $row['port_code'];
+    $monthKey = (int) $row['stat_month'];
+    if ($monthKey < 1 || $monthKey > 12) {
+        continue;
+    }
+    $sourceName = (string) $row['data_source'];
+    $cargoRaw = $row['cargo_throughput_mt'];
+    $cargoIsZeroOrNull = $cargoRaw === null || (is_numeric($cargoRaw) && (float) $cargoRaw === 0.0);
+    $cargoUnpublishedFlags[$sourceKey][$monthKey] = (strpos($sourceName, '8369') === false) && $cargoIsZeroOrNull;
+}
+
+foreach ($monthlyRows as $row) {
+    $portCode = (string) $row['port_code'];
+    if (!isset($series[$portCode])) {
+        $series[$portCode] = [
+            'name' => (string) $row['port_name'],
+            'color' => '#8d99ae',
+            'teu' => array_fill(0, 12, null),
+            'mom' => array_fill(0, 12, null),
+            'cargo' => array_fill(0, 12, null),
+        ];
+    }
+
+    $month = (int) $row['stat_month'];
+    if ($month < 1 || $month > 12) {
+        continue;
+    }
+
+    // 明確保留 SQL NULL 為 null，不可轉成 0
+    $series[$portCode]['teu'][$month - 1] = $row['container_teu'] !== null
+        ? round((float) $row['container_teu'], 2)
+        : null;
+    $series[$portCode]['mom'][$month - 1] = $row['teu_mom_pct'] !== null
+        ? round((float) $row['teu_mom_pct'], 2)
+        : null;
+
+    // 未發布月份輸出 JSON null（不以 0 呈現，避免圖表斷崖式掉到零）
+    $isCargoUnpublished = $cargoUnpublishedFlags[$portCode][$month] ?? false;
+    if ($isCargoUnpublished || $row['cargo_throughput_mt'] === null) {
+        $series[$portCode]['cargo'][$month - 1] = null;
+    } else {
+        $series[$portCode]['cargo'][$month - 1] = round((float) $row['cargo_throughput_mt'], 2);
+    }
+}
+
+// 郵輪旅客長期序列：NULL 保留為 null（2001～2011 無來源資料，不可誤標 0）。
+$cruiseMap = [
+    'TWKHH' => [],
+    'TWKEL' => [],
+];
+$gateMap = [
+    'TWKHH' => [],
+    'TWKEL' => [],
+];
+$cruiseMinYm = null;
+$cruiseMaxYm = null;
+foreach ($longTermRows as $row) {
+    $portCode = (string) $row['port_code'];
+    if (!isset($cruiseMap[$portCode])) {
+        continue;
+    }
+    $year = (int) $row['stat_year'];
+    $month = (int) $row['stat_month'];
+    if ($month < 1 || $month > 12) {
+        continue;
+    }
+    $ym = $year * 100 + $month;
+    if ($cruiseMinYm === null || $ym < $cruiseMinYm) {
+        $cruiseMinYm = $ym;
+    }
+    if ($cruiseMaxYm === null || $ym > $cruiseMaxYm) {
+        $cruiseMaxYm = $ym;
+    }
+    $cruiseMap[$portCode][$ym] = $row['cruise_passengers'] !== null ? (int) $row['cruise_passengers'] : null;
+    $gateMap[$portCode][$ym] = $row['gate_vehicles'] !== null ? (int) $row['gate_vehicles'] : null;
+}
+
+$cruiseLongLabels = [];
+$cruiseLongSeries = ['TWKHH' => [], 'TWKEL' => []];
+$cruiseFirstLabel = null;
+$cruiseLastLabel = null;
+if ($cruiseMinYm !== null && $cruiseMaxYm !== null && $cruiseMinYm <= $cruiseMaxYm) {
+    $cursorYear = intdiv($cruiseMinYm, 100);
+    $cursorMonth = $cruiseMinYm % 100;
+    $maxYear = intdiv($cruiseMaxYm, 100);
+    $maxMonth = $cruiseMaxYm % 100;
+    while ($cursorYear < $maxYear || ($cursorYear === $maxYear && $cursorMonth <= $maxMonth)) {
+        $ym = $cursorYear * 100 + $cursorMonth;
+        $label = sprintf('%d-%02d', $cursorYear, $cursorMonth);
+        $cruiseLongLabels[] = $label;
+        $hasCruiseValue = false;
+        foreach (['TWKHH', 'TWKEL'] as $portCode) {
+            $value = $cruiseMap[$portCode][$ym] ?? null;
+            $cruiseLongSeries[$portCode][] = $value;
+            if ($value !== null) {
+                $hasCruiseValue = true;
+            }
+        }
+        if ($hasCruiseValue) {
+            if ($cruiseFirstLabel === null) {
+                $cruiseFirstLabel = $label;
+            }
+            $cruiseLastLabel = $label;
+        }
+        $cursorMonth++;
+        if ($cursorMonth > 12) {
+            $cursorMonth = 1;
+            $cursorYear++;
+        }
+    }
+}
+
+// 門哨進出車輛：2024～2025 為真實年度資料；2026 官方尚未發布，圖表不延伸也不以 0 表示。
+$gateLongLabels = [];
+$gateLongSeries = ['TWKHH' => [], 'TWKEL' => []];
+for ($gateYear = 2024; $gateYear <= 2025; $gateYear++) {
+    for ($gateMonth = 1; $gateMonth <= 12; $gateMonth++) {
+        $gateLongLabels[] = sprintf('%d-%02d', $gateYear, $gateMonth);
+        $ym = $gateYear * 100 + $gateMonth;
+        foreach (['TWKHH', 'TWKEL'] as $portCode) {
+            $gateLongSeries[$portCode][] = $gateMap[$portCode][$ym] ?? null;
+        }
+    }
+}
+
+$teuDatasets = [];
+$momDatasets = [];
+$cargoDatasets = [];
+foreach ($series as $portCode => $item) {
+    $teuDatasets[] = [
+        'label' => $item['name'] . '（' . $portCode . '）',
+        'data' => $item['teu'],
+        'color' => $item['color'],
+    ];
+    $momDatasets[] = [
+        'label' => $item['name'] . '（' . $portCode . '）',
+        'data' => $item['mom'],
+        'color' => $item['color'],
+    ];
+    $cargoDatasets[] = [
+        'label' => $item['name'] . '（' . $portCode . '）',
+        'data' => $item['cargo'],
+        'color' => $item['color'],
+    ];
+}
+
+$berthLabels = [];
+$berthValues = [];
+$berthColors = [];
+$berthMeta = [];
+$palette = ['#1d6fa5', '#2a9d8f', '#e0a800', '#7c5cbf', '#c0392b'];
+$portColorMap = [];
+foreach ($berthRows as $berth) {
+    $portId = (int) $berth['port_id'];
+    if (!isset($portColorMap[$portId])) {
+        $portColorMap[$portId] = $palette[count($portColorMap) % count($palette)];
+    }
+    $berthLabels[] = (string) $berth['port_name'] . ' ' . (string) $berth['berth_code'];
+    $berthValues[] = $berth['reserved_hours'] !== null ? round((float) $berth['reserved_hours'], 2) : null;
+    $berthColors[] = $portColorMap[$portId];
+    $berthMeta[] = [
+        'berth_name' => (string) $berth['berth_name'],
+        'category' => (string) $berth['category'],
+        'approved_alloc_count' => (int) $berth['approved_alloc_count'],
+        'berth_status' => (string) $berth['berth_status'],
+    ];
+}
+
+$analyticsPayload = [
+    'monthly' => [
+        'labels' => $monthLabels,
+        'teu' => $teuDatasets,
+        'mom' => $momDatasets,
+        'cargo' => $cargoDatasets,
+    ],
+    'cruise_long' => [
+        'labels' => $cruiseLongLabels,
+        'datasets' => [
+            [
+                'label' => '高雄港（TWKHH）',
+                'data' => $cruiseLongSeries['TWKHH'],
+                'color' => '#1d6fa5',
+            ],
+            [
+                'label' => '基隆港（TWKEL）',
+                'data' => $cruiseLongSeries['TWKEL'],
+                'color' => '#2a9d8f',
+            ],
+        ],
+    ],
+    'gate_long' => [
+        'labels' => $gateLongLabels,
+        'datasets' => [
+            [
+                'label' => '高雄港（TWKHH）',
+                'data' => $gateLongSeries['TWKHH'],
+                'color' => '#1d6fa5',
+            ],
+            [
+                'label' => '基隆港（TWKEL）',
+                'data' => $gateLongSeries['TWKEL'],
+                'color' => '#2a9d8f',
+            ],
+        ],
+    ],
+    'berth' => [
+        'labels' => $berthLabels,
+        'values' => $berthValues,
+        'colors' => $berthColors,
+        'meta' => $berthMeta,
+    ],
+];
+
+$formatNumber = static function (mixed $value, int $decimals = 0): string {
+    if ($value === null || $value === '' || !is_numeric($value)) {
+        return '—';
+    }
+    return number_format((float) $value, $decimals);
+};
+
+$formatPercent = static function (mixed $value): string {
+    if ($value === null || $value === '' || !is_numeric($value)) {
+        return '—';
+    }
+    $number = (float) $value;
+    return ($number > 0 ? '+' : '') . number_format($number, 2) . '%';
+};
+
+$formatRank = static function (mixed $value): string {
+    if ($value === null || $value === '' || !is_numeric($value)) {
+        return '—';
+    }
+    return '第 ' . number_format((float) $value, 0) . ' 名';
+};
+
+require __DIR__ . '/../includes/header.php';
+?>
+<div class="port-hero mb-4">
+  <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-start gap-3">
+    <div>
+      <h1>雙港營運統計與碼頭使用率</h1>
+      <p>比較高雄港與基隆港貨櫃 TEU、貨物吞吐量、郵輪旅客人次與門哨進出車輛月趨勢，並依核准排程時數檢視碼頭使用排行。</p>
+    </div>
+    <div class="text-lg-end">
+      <span class="badge rounded-pill text-bg-light text-dark px-3 py-2">資料來源：v_port_monthly_kpi／v_berth_utilization／marine_observations</span>
+      <div class="mt-2 small">目前年度：<?= h((string) $selectedYear) ?> 年</div>
+    </div>
+  </div>
+</div>
+
+<?php if ($dbError !== null): ?>
+  <div class="alert alert-danger" role="alert">
+    <i class="bi bi-exclamation-triangle-fill me-1"></i>
+    <strong>資料庫連線或查詢失敗：</strong><?= h($dbError) ?>
+  </div>
+<?php endif; ?>
+
+<div class="card port-card mb-4">
+  <div class="card-body d-flex flex-wrap align-items-center justify-content-between gap-3">
+    <div>
+      <div class="port-section-title"><i class="bi bi-calendar3 me-1"></i>統計年份</div>
+      <div class="small text-muted mt-1">年度選項由 v_port_monthly_kpi 現有 stat_year 動態產生，預設為最新年度。</div>
+    </div>
+    <form method="get" action="<?= h(BASE_URL . '/public/analytics.php') ?>" class="d-flex flex-wrap align-items-center gap-2">
+      <label for="stat-year" class="form-label mb-0 small fw-semibold">選擇年度</label>
+      <select id="stat-year" name="year" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
+        <?php if ($years === []): ?>
+          <option value="">無資料</option>
+        <?php else: ?>
+          <?php foreach ($years as $year): ?>
+            <option value="<?= h((string) $year) ?>"<?= $year === $selectedYear ? ' selected' : '' ?>><?= h((string) $year) ?> 年</option>
+          <?php endforeach; ?>
+        <?php endif; ?>
+      </select>
+      <button type="submit" class="btn btn-sm btn-port-primary">套用</button>
+    </form>
+  </div>
+</div>
+
+<div class="alert alert-info d-flex align-items-start gap-2 mb-4" role="note">
+  <i class="bi bi-info-circle-fill mt-1"></i>
+  <div class="small">
+    <strong>資料發布進度：</strong>8365／8368 最新至 2026-10；8369 貨物吞吐量最新至 2026-08（2026-09、2026-10 尚未發布）；
+    8366 郵輪旅客人次 <?= h(($cruiseFirstLabel ?? '—') . '～' . ($cruiseLastLabel ?? '—')) ?>（2001～2011 無來源資料，維持 NULL／表格以「—」呈現，不誤標 0）；
+    43488／43479 門哨進出車輛涵蓋 2024～2025 年（2026 官方尚未發布）。
+    尚未發布月份之貨物吞吐量以「尚未發布」淡化顯示、月成長率以「—」呈現，圖表資料輸出 JSON <code>null</code> 斷點，不以 0 誤導。
+  </div>
+</div>
+
+<!-- 階段 7C-2：中央氣象署即時海況／潮位實測對照 -->
+<div class="card port-card mb-4">
+  <div class="port-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span><i class="bi bi-water me-1"></i>中央氣象署即時海況／潮位實測對照（雙港代表測站）</span>
+    <span class="small text-muted fw-normal">實測：marine_observations（O-B0075-001 數值；O-B0076-001 測站中繼資料）｜預報：Open-Meteo weather_forecasts</span>
+  </div>
+  <div class="card-body">
+    <?php if ($cwaComparison === null): ?>
+      <div class="port-empty-state">
+        <i class="bi bi-cloud-slash"></i>
+        <div class="fw-semibold">目前無法載入中央氣象署實測對照資料</div>
+        <div class="small mt-1">請稍後再試，或由後台執行中央氣象署同步。</div>
+      </div>
+    <?php elseif ($cwaComparison === []): ?>
+      <div class="port-empty-state">
+        <i class="bi bi-inbox"></i>
+        <div class="fw-semibold">目前尚無中央氣象署實測資料</div>
+        <div class="small mt-1">請執行 <code>scripts/sync_cwa_observations.php</code> 或由後台一鍵同步。</div>
+      </div>
+    <?php else: ?>
+      <div class="table-responsive">
+        <table class="table table-sm port-table port-table-sm align-middle mb-0">
+          <thead>
+            <tr>
+              <th scope="col">港口／代表測站</th>
+              <th scope="col">觀測時間</th>
+              <th scope="col">氣象署實測</th>
+              <th scope="col">Open-Meteo 預報（同時段）</th>
+              <th scope="col">差異（實測 − 預報）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <?php foreach ($cwaComparison as $portCode => $portEntry): ?>
+              <?php foreach (['BUOY' => '浮標站', 'TIDE' => '潮位站'] as $obsType => $obsTypeLabel): ?>
+                <?php $station = $portEntry['stations'][$obsType] ?? null; ?>
+                <?php if ($station === null) { continue; } ?>
+                <?php
+                  $row = is_array($station['row'] ?? null) ? $station['row'] : [];
+                  $forecast = is_array($station['forecast'] ?? null) ? $station['forecast'] : null;
+                  $isMissing = marine_is_missing_station($station);
+                ?>
+                <tr>
+                  <td>
+                    <div class="fw-semibold"><?= h((string) $portEntry['port_name']) ?> <span class="text-muted fw-normal">（<?= h((string) $portCode) ?>）</span></div>
+                    <div class="small"><?= h($obsTypeLabel) ?>：<?= h((string) ($row['station_name'] ?? '—')) ?>
+                      <span class="text-muted">（<?= h((string) ($row['station_id'] ?? '—')) ?>，距港心 <?= h(marine_format_value($row['distance_km'] ?? null, 2, ' km')) ?>）</span>
+                    </div>
+                    <span class="badge <?= $isMissing ? 'text-bg-secondary' : 'port-badge-live' ?>"><?= h($isMissing ? '缺測' : '氣象署實測') ?></span>
+                  </td>
+                  <td class="small text-nowrap">
+                    <?php $obsTimeRaw = (string) ($station['obs_time'] ?? ''); ?>
+                    <?= h($obsTimeRaw !== '' && strtotime($obsTimeRaw) !== false ? date('Y-m-d H:i', strtotime($obsTimeRaw)) : '—') ?>
+                    <?php if (($station['latest_is_missing'] ?? false) === true): ?>
+                      <div class="text-muted">最新時段 <?= h(date('Y-m-d H:i', strtotime((string) $station['latest_obs_time']))) ?> 全數缺測，改顯示最近有效觀測</div>
+                    <?php endif; ?>
+                  </td>
+                  <?php if ($isMissing): ?>
+                    <td class="small text-muted" colspan="3">此代表測站目前全數缺測（缺測值已清洗為 NULL，不以 0 或 -99 顯示）。</td>
+                  <?php elseif ($obsType === 'BUOY'): ?>
+                    <?php
+                      $obsWave = $row['wave_height_m'] ?? null;
+                      $fcWave = is_array($forecast) ? ($forecast['wave_height_m'] ?? null) : null;
+                      $obsPeriod = $row['wave_period_s'] ?? null;
+                      $fcPeriod = is_array($forecast) ? ($forecast['wave_period_s'] ?? null) : null;
+                      $obsTemp = $row['sea_temp_c'] ?? null;
+                      $fcTemp = is_array($forecast) ? ($forecast['sea_surface_temp_c'] ?? null) : null;
+                    ?>
+                    <td class="small">
+                      浪高 <?= h(marine_format_value($obsWave, 2, ' m')) ?>／週期 <?= h(marine_format_value($obsPeriod, 2, ' s')) ?>／
+                      浪向 <?= h(marine_format_value($row['wave_direction_deg'] ?? null, 0, '°')) ?>／海溫 <?= h(marine_format_value($obsTemp, 1, ' °C')) ?>／
+                      風速 <?= h(marine_format_value($row['wind_speed_ms'] ?? null, 1, ' m/s')) ?>
+                    </td>
+                    <td class="small">
+                      <div class="text-muted">預報時間：<?= h(is_array($forecast) ? date('Y-m-d H:i', strtotime((string) ($forecast['forecast_time'] ?? ''))) : '—') ?></div>
+                      浪高 <?= h(marine_format_value($fcWave, 2, ' m')) ?>／週期 <?= h(marine_format_value($fcPeriod, 2, ' s')) ?>／
+                      浪向 <?= h(marine_format_value(is_array($forecast) ? ($forecast['wave_direction_deg'] ?? null) : null, 0, '°')) ?>／海溫 <?= h(marine_format_value($fcTemp, 1, ' °C')) ?>
+                    </td>
+                    <td class="small">
+                      浪高 <?= h(marine_format_diff($obsWave, $fcWave, 2, ' m')) ?>／週期 <?= h(marine_format_diff($obsPeriod, $fcPeriod, 2, ' s')) ?>／海溫 <?= h(marine_format_diff($obsTemp, $fcTemp, 1, ' °C')) ?>
+                    </td>
+                  <?php else: ?>
+                    <?php
+                      $obsTide = $row['tide_height_m'] ?? null;
+                      $obsTemp = $row['sea_temp_c'] ?? null;
+                      $fcTemp = is_array($forecast) ? ($forecast['sea_surface_temp_c'] ?? null) : null;
+                    ?>
+                    <td class="small">
+                      潮位 <?= h(marine_format_value($obsTide, 2, ' m')) ?>／狀態 <?= h(($row['tide_status'] ?? null) !== null && $row['tide_status'] !== '' ? (string) $row['tide_status'] : '—') ?>／
+                      海溫 <?= h(marine_format_value($obsTemp, 1, ' °C')) ?>
+                    </td>
+                    <td class="small">
+                      <div class="text-muted">預報時間：<?= h(is_array($forecast) ? date('Y-m-d H:i', strtotime((string) ($forecast['forecast_time'] ?? ''))) : '—') ?></div>
+                      海溫 <?= h(marine_format_value($fcTemp, 1, ' °C')) ?>（Open-Meteo 無潮位預報）
+                    </td>
+                    <td class="small">海溫 <?= h(marine_format_diff($obsTemp, $fcTemp, 1, ' °C')) ?>／潮位 —</td>
+                  <?php endif; ?>
+                </tr>
+              <?php endforeach; ?>
+            <?php endforeach; ?>
+          </tbody>
+        </table>
+      </div>
+      <div class="port-data-note mt-3">
+        <i class="bi bi-info-circle me-1"></i>代表測站以 O-B0076-001 測站座標挑選各港港心 35 公里內最近浮標站與潮位站（COMC08 彌陀資料浮標、C4P01 高雄潮位站、OAC004 潮境浮標、C4B01 基隆潮位站）；
+        Open-Meteo 預報為最接近觀測時間之網格預報值。缺測值（None／-／-99／-999）一律清洗為 NULL，前台誠實顯示「—／缺測」，不顯示 -99 或假 0。
+      </div>
+    <?php endif; ?>
+  </div>
+</div>
+
+<div class="row g-4 mb-4">
+  <!-- 圖表 1：貨櫃 TEU 月趨勢 -->
+  <div class="col-12 col-xl-6">
+    <div class="card port-card h-100">
+      <div class="port-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span><i class="bi bi-graph-up-arrow me-1"></i>高雄港 vs 基隆港貨櫃 TEU 月趨勢</span>
+        <span class="badge text-bg-light border text-muted"><?= h((string) $selectedYear) ?> 年</span>
+      </div>
+      <div class="card-body">
+        <?php if ($monthlyRows === []): ?>
+          <div class="port-empty-state">
+            <i class="bi bi-bar-chart"></i>
+            <div class="fw-semibold">此年度尚無 TEU 月趨勢資料</div>
+          </div>
+        <?php else: ?>
+          <div class="port-chart-box">
+            <canvas id="teuTrendChart" aria-label="高雄港與基隆港貨櫃 TEU 月趨勢折線圖" role="img"></canvas>
+          </div>
+          <div class="port-data-note mt-2">單位：TEU（二十呎標準貨櫃當量）；缺資料月份保留空白。</div>
+        <?php endif; ?>
+      </div>
+    </div>
+  </div>
+
+  <!-- 圖表 2：TEU 月成長率 -->
+  <div class="col-12 col-xl-6">
+    <div class="card port-card h-100">
+      <div class="port-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span><i class="bi bi-bar-chart-line me-1"></i>貨櫃 TEU 月成長率（teu_mom_pct %）</span>
+        <span class="badge text-bg-light border text-muted"><?= h((string) $selectedYear) ?> 年</span>
+      </div>
+      <div class="card-body">
+        <?php if ($monthlyRows === []): ?>
+          <div class="port-empty-state">
+            <i class="bi bi-bar-chart"></i>
+            <div class="fw-semibold">此年度尚無月成長率資料</div>
+          </div>
+        <?php else: ?>
+          <div class="port-chart-box">
+            <canvas id="teuMomChart" aria-label="高雄港與基隆港貨櫃 TEU 月成長率長條圖" role="img"></canvas>
+          </div>
+          <div class="port-data-note mt-2">首月無前月比較基準時 teu_mom_pct 為 NULL，圖表保留空白間距，不以 0% 呈現。</div>
+        <?php endif; ?>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 圖表 3：貨物吞吐量月趨勢（未發布月份以 null 斷點呈現） -->
+<div class="card port-card mb-4">
+  <div class="port-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span><i class="bi bi-graph-up me-1"></i>高雄港 vs 基隆港貨物吞吐量月趨勢</span>
+    <span class="badge text-bg-light border text-muted"><?= h((string) $selectedYear) ?> 年｜8369 最新至 2026-08</span>
+  </div>
+  <div class="card-body">
+    <?php if ($monthlyRows === []): ?>
+      <div class="port-empty-state">
+        <i class="bi bi-bar-chart"></i>
+        <div class="fw-semibold">此年度尚無貨物吞吐量月趨勢資料</div>
+      </div>
+    <?php else: ?>
+      <div class="port-chart-box">
+        <canvas id="cargoTrendChart" aria-label="高雄港與基隆港貨物吞吐量月趨勢折線圖" role="img"></canvas>
+      </div>
+      <div class="port-data-note mt-2">單位：公噸；8369 尚未發布月份以 JSON null 輸出，圖表保留斷點（spanGaps=false），不以 0 掉崖。</div>
+    <?php endif; ?>
+  </div>
+</div>
+
+<!-- 圖表 4：郵輪旅客人次長期月趨勢（2012-01～2026-10；2001-2011 NULL 斷點） -->
+<div class="card port-card mb-4">
+  <div class="port-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span><i class="bi bi-graph-up me-1"></i>高雄港 vs 基隆港郵輪旅客人次月趨勢</span>
+    <span class="badge text-bg-light border text-muted">8366 最新至 2026-10</span>
+  </div>
+  <div class="card-body">
+    <div class="port-chart-box">
+      <canvas id="cruiseLongChart" aria-label="高雄港與基隆港郵輪旅客人次長期月趨勢折線圖" role="img"></canvas>
+    </div>
+    <div class="port-data-note mt-2">
+      口徑：<strong>郵輪母港人次＋郵輪掛靠港人次</strong>（去空白／逗號後相加）；僅 TWKHH／TWKEL。
+      2001-01～2011-12 無來源資料，維持 NULL／圖表空白（表格以「—」顯示），不誤標為 0；資料自 2012-01 起至 2026-10。
+    </div>
+  </div>
+</div>
+
+<!-- 圖表 5：門哨進出車輛月趨勢（2024～2025 真實資料；2026 官方尚未發布） -->
+<div class="card port-card mb-4">
+  <div class="port-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span><i class="bi bi-bar-chart-line me-1"></i>高雄港 vs 基隆港門哨進出車輛月趨勢</span>
+    <span class="badge text-bg-light border text-muted">2024～2025 真實資料</span>
+  </div>
+  <div class="card-body">
+    <div class="port-chart-box">
+      <canvas id="gateLongChart" aria-label="高雄港與基隆港門哨進出車輛月趨勢長條圖" role="img"></canvas>
+    </div>
+    <div class="port-data-note mt-2">
+      口徑：同月 In＋Out 進出車輛數（去千分位）；2024 年為 113 年官方年報一次性回補（43488／43479），2025 年為 114 年官方年報（43488／43479）。
+      <strong>2026 年官方尚未發布</strong>，不延伸圖表、不以 0 表示；年度明細表 2026 年顯示「尚未發布」。
+    </div>
+  </div>
+</div>
+
+<!-- 圖表 6：核准排程時數前 10 名碼頭 -->
+<div class="card port-card mb-4">
+  <div class="port-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span><i class="bi bi-list-ol me-1"></i>核准排程時數前 10 名碼頭排行</span>
+    <span class="small text-muted fw-normal">v_berth_utilization：依 reserved_hours 由高至低取前 10 名（全部年度核准配置）</span>
+  </div>
+  <div class="card-body">
+    <?php if ($berthRows === []): ?>
+      <div class="port-empty-state">
+        <i class="bi bi-inbox"></i>
+        <div class="fw-semibold">目前尚無碼頭使用率資料</div>
+      </div>
+    <?php else: ?>
+      <div class="port-chart-box">
+        <canvas id="berthTopChart" aria-label="核准排程時數前 10 名碼頭排行橫條圖" role="img"></canvas>
+      </div>
+      <div class="port-data-note mt-2">核准排程時數為 berth_allocations 中狀態為 APPROVED 的配置時段合計；橫條顏色依港口區分，滑鼠停留可查看碼頭名稱、類別與核准配置筆數。</div>
+    <?php endif; ?>
+  </div>
+</div>
+
+<!-- 結構化明細表 -->
+<div class="card port-card">
+  <div class="port-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span><i class="bi bi-table me-1"></i><?= h((string) $selectedYear) ?> 年度營運統計明細</span>
+    <span class="small text-muted fw-normal">共 <?= h(number_format(count($monthlyRows))) ?> 筆</span>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover port-table port-table-sm align-middle mb-0">
+        <thead>
+          <tr>
+            <th scope="col">港口</th>
+            <th scope="col">年月</th>
+            <th scope="col" class="text-end">艘次</th>
+            <th scope="col" class="text-end">總噸位</th>
+            <th scope="col" class="text-end">貨櫃 TEU</th>
+            <th scope="col" class="text-end">TEU 月成長率</th>
+            <th scope="col" class="text-end">貨物吞吐量</th>
+            <th scope="col" class="text-end">吞吐量月成長率</th>
+            <th scope="col" class="text-end">郵輪旅客人次</th>
+            <th scope="col" class="text-end">門哨進出車輛</th>
+            <th scope="col" class="text-center">TEU 港排名</th>
+            <th scope="col">資料來源</th>
+          </tr>
+        </thead>
+        <tbody>
+          <?php if ($monthlyRows === []): ?>
+            <tr>
+              <td colspan="12">
+                <div class="port-empty-state">
+                  <i class="bi bi-inbox"></i>
+                  <div class="fw-semibold">此年度尚無營運統計資料</div>
+                  <div class="small mt-1">請選擇其他年度，或確認 port_monthly_stats 是否已匯入資料。</div>
+                </div>
+              </td>
+            </tr>
+          <?php else: ?>
+            <?php foreach ($monthlyRows as $row): ?>
+              <?php
+                $source = (string) $row['data_source'];
+                $isDemo = strtoupper($source) === 'DEMO_SEED';
+                $teuMomPct = $row['teu_mom_pct'];
+                $rowPortCode = (string) $row['port_code'];
+                $rowMonth = (int) $row['stat_month'];
+                $cargoUnpublished = $cargoUnpublishedFlags[$rowPortCode][$rowMonth] ?? false;
+                $prevMonthFlags = $cargoUnpublishedFlags[$rowPortCode] ?? [];
+                $prevMonthMissingOrUnpublished = $rowMonth > 1
+                    && (!array_key_exists($rowMonth - 1, $prevMonthFlags) || ($prevMonthFlags[$rowMonth - 1] ?? false));
+                $cargoMomPct = ($cargoUnpublished || $prevMonthMissingOrUnpublished) ? null : $row['cargo_mom_pct'];
+                $gateUnpublished = $row['gate_vehicles'] === null && (int) $row['stat_year'] >= 2026;
+              ?>
+              <tr>
+                <td class="text-nowrap">
+                  <div class="fw-semibold"><?= h($row['port_name']) ?></div>
+                  <div class="small text-muted"><?= h($row['port_code']) ?></div>
+                </td>
+                <td class="text-nowrap"><?= h(sprintf('%d-%02d', (int) $row['stat_year'], (int) $row['stat_month'])) ?></td>
+                <td class="text-end"><?= h($formatNumber($row['vessel_calls'], 0)) ?></td>
+                <td class="text-end"><?= h($formatNumber($row['gross_tonnage_total'], 0)) ?></td>
+                <td class="text-end"><?= h($formatNumber($row['container_teu'], 2)) ?></td>
+                <td class="text-end <?= is_numeric($teuMomPct) ? ((float) $teuMomPct < 0 ? 'text-danger' : 'text-success') : 'text-muted' ?>">
+                  <?= h($formatPercent($teuMomPct)) ?>
+                </td>
+                <td class="text-end<?= $cargoUnpublished ? ' text-muted' : '' ?>">
+                  <?php if ($cargoUnpublished): ?>
+                    <span class="port-unpublished" title="8369 貨物吞吐量尚未發布">尚未發布</span>
+                  <?php else: ?>
+                    <?= h($formatNumber($row['cargo_throughput_mt'], 2)) ?>
+                  <?php endif; ?>
+                </td>
+                <td class="text-end <?= is_numeric($cargoMomPct) ? ((float) $cargoMomPct < 0 ? 'text-danger' : 'text-success') : 'text-muted' ?>">
+                  <?= h($formatPercent($cargoMomPct)) ?>
+                </td>
+                <td class="text-end"><?= h($formatNumber($row['cruise_passengers'], 0)) ?></td>
+                <td class="text-end<?= $gateUnpublished ? ' text-muted' : '' ?>">
+                  <?php if ($gateUnpublished): ?>
+                    <span class="port-unpublished" title="門哨進出車輛官方尚未發布（2026）">尚未發布</span>
+                  <?php else: ?>
+                    <?= h($formatNumber($row['gate_vehicles'], 0)) ?>
+                  <?php endif; ?>
+                </td>
+                <td class="text-center text-nowrap"><?= h($formatRank($row['teu_port_rank'])) ?></td>
+                <td class="text-nowrap">
+                  <span class="badge <?= $isDemo ? 'port-badge-demo' : 'port-badge-live' ?>">
+                    <?= h($isDemo ? '示範資料 DEMO_SEED' : '外部資料 ' . $source) ?>
+                  </span>
+                </td>
+              </tr>
+            <?php endforeach; ?>
+          <?php endif; ?>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="card-body border-top small text-muted">
+    <i class="bi bi-info-circle me-1"></i>
+    貨物吞吐量單位依 port_monthly_stats 定義（公噸）；TEU 月成長率與吞吐量月成長率為 NULL 時以「—」顯示（首月或前月未發布／缺漏致無比較基準）。8369 尚未發布月份顯示「尚未發布」，不以 0 或 -100.00% 假象呈現。
+    郵輪旅客人次口徑為「郵輪母港人次＋郵輪掛靠港人次」，2001～2011 無來源資料顯示「—」；門哨進出車輛為同月 In＋Out，2024～2025 為官方年報真實資料，2026 官方尚未發布顯示「尚未發布」。
+  </div>
+</div>
+
+<script type="application/json" id="analytics-chart-data"><?= json_encode($analyticsPayload, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?></script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  'use strict';
+  var dataEl = document.getElementById('analytics-chart-data');
+  if (!dataEl || !window.Chart) {
+    return;
+  }
+
+  var payload;
+  try {
+    payload = JSON.parse(dataEl.textContent || '{}');
+  } catch (e) {
+    return;
+  }
+
+  var monthly = payload.monthly || {};
+  var berth = payload.berth || {};
+  var ChartCtor = window.Chart;
+
+  // 圖表 1：貨櫃 TEU 月趨勢折線圖
+  var teuCanvas = document.getElementById('teuTrendChart');
+  if (teuCanvas) {
+    new ChartCtor(teuCanvas, {
+      type: 'line',
+      data: {
+        labels: monthly.labels || [],
+        datasets: (monthly.teu || []).map(function (ds) {
+          return {
+            label: ds.label,
+            data: ds.data || [],
+            borderColor: ds.color,
+            backgroundColor: ds.color,
+            borderWidth: 2.5,
+            pointRadius: 3,
+            pointHoverRadius: 5,
+            pointBackgroundColor: ds.color,
+            pointBorderColor: '#ffffff',
+            tension: 0.28,
+            fill: false,
+            spanGaps: false
+          };
+        })
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: {
+            position: 'bottom',
+            labels: { usePointStyle: true, boxWidth: 8, padding: 14 }
+          },
+          tooltip: {
+            callbacks: {
+              label: function (ctx) {
+                var value = ctx.parsed.y;
+                if (value === null || value === undefined || isNaN(Number(value))) {
+                  return ctx.dataset.label + '：—';
+                }
+                return ctx.dataset.label + '：' + Number(value).toLocaleString('zh-TW', { maximumFractionDigits: 2 }) + ' TEU';
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            title: { display: true, text: '月份' },
+            grid: { color: 'rgba(11, 37, 69, 0.06)' }
+          },
+          y: {
+            beginAtZero: true,
+            title: { display: true, text: '貨櫃 TEU' },
+            ticks: {
+              callback: function (value) {
+                return Number(value).toLocaleString('zh-TW');
+              }
+            },
+            grid: { color: 'rgba(11, 37, 69, 0.06)' }
+          }
+        }
+      }
+    });
+  }
+
+  // 圖表 2：貨櫃 TEU 月成長率長條圖（保留 null 空白）
+  var momCanvas = document.getElementById('teuMomChart');
+  if (momCanvas) {
+    new ChartCtor(momCanvas, {
+      type: 'bar',
+      data: {
+        labels: monthly.labels || [],
+        datasets: (monthly.mom || []).map(function (ds) {
+          return {
+            label: ds.label,
+            data: ds.data || [],
+            backgroundColor: ds.color,
+            borderColor: ds.color,
+            borderWidth: 1,
+            borderRadius: 3,
+            barPercentage: 0.82,
+            categoryPercentage: 0.72
+          };
+        })
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: {
+            position: 'bottom',
+            labels: { boxWidth: 12, padding: 14 }
+          },
+          tooltip: {
+            callbacks: {
+              label: function (ctx) {
+                var value = ctx.parsed.y;
+                if (value === null || value === undefined || isNaN(Number(value))) {
+                  return ctx.dataset.label + '：—';
+                }
+                return ctx.dataset.label + '：' + Number(value).toFixed(2) + '%';
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            title: { display: true, text: '月份' },
+            grid: { display: false }
+          },
+          y: {
+            title: { display: true, text: '月成長率（%）' },
+            ticks: {
+              callback: function (value) {
+                return Number(value).toLocaleString('zh-TW', { maximumFractionDigits: 2 }) + '%';
+              }
+            },
+            grid: { color: 'rgba(11, 37, 69, 0.06)' }
+          }
+        }
+      }
+    });
+  }
+
+  // 圖表 3：貨物吞吐量月趨勢折線圖（未發布月份資料為 null，保留斷點）
+  var cargoCanvas = document.getElementById('cargoTrendChart');
+  if (cargoCanvas) {
+    new ChartCtor(cargoCanvas, {
+      type: 'line',
+      data: {
+        labels: monthly.labels || [],
+        datasets: (monthly.cargo || []).map(function (ds) {
+          return {
+            label: ds.label,
+            data: ds.data || [],
+            borderColor: ds.color,
+            backgroundColor: ds.color,
+            borderWidth: 2.5,
+            pointRadius: 3,
+            pointHoverRadius: 5,
+            pointBackgroundColor: ds.color,
+            pointBorderColor: '#ffffff',
+            tension: 0.28,
+            fill: false,
+            spanGaps: false
+          };
+        })
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: {
+            position: 'bottom',
+            labels: { usePointStyle: true, boxWidth: 8, padding: 14 }
+          },
+          tooltip: {
+            callbacks: {
+              label: function (ctx) {
+                var value = ctx.parsed.y;
+                if (value === null || value === undefined || isNaN(Number(value))) {
+                  return ctx.dataset.label + '：尚未發布／無資料';
+                }
+                return ctx.dataset.label + '：' + Number(value).toLocaleString('zh-TW', { maximumFractionDigits: 2 }) + ' 公噸';
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            title: { display: true, text: '月份' },
+            grid: { color: 'rgba(11, 37, 69, 0.06)' }
+          },
+          y: {
+            beginAtZero: true,
+            title: { display: true, text: '貨物吞吐量（公噸）' },
+            ticks: {
+              callback: function (value) {
+                return Number(value).toLocaleString('zh-TW');
+              }
+            },
+            grid: { color: 'rgba(11, 37, 69, 0.06)' }
+          }
+        }
+      }
+    });
+  }
+
+  // 圖表 4：郵輪旅客人次長期月趨勢折線圖（2001～2011 為 null，圖表保持空白斷點）
+  var cruise = payload.cruise_long || {};
+  var cruiseCanvas = document.getElementById('cruiseLongChart');
+  if (cruiseCanvas) {
+    new ChartCtor(cruiseCanvas, {
+      type: 'line',
+      data: {
+        labels: cruise.labels || [],
+        datasets: (cruise.datasets || []).map(function (ds) {
+          return {
+            label: ds.label,
+            data: ds.data || [],
+            borderColor: ds.color,
+            backgroundColor: ds.color,
+            borderWidth: 2,
+            pointRadius: 1.5,
+            pointHoverRadius: 4,
+            pointBackgroundColor: ds.color,
+            pointBorderColor: '#ffffff',
+            tension: 0.2,
+            fill: false,
+            spanGaps: false
+          };
+        })
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: {
+            position: 'bottom',
+            labels: { usePointStyle: true, boxWidth: 8, padding: 14 }
+          },
+          tooltip: {
+            callbacks: {
+              label: function (ctx) {
+                var value = ctx.parsed.y;
+                if (value === null || value === undefined || isNaN(Number(value))) {
+                  return ctx.dataset.label + '：—（無資料）';
+                }
+                return ctx.dataset.label + '：' + Number(value).toLocaleString('zh-TW') + ' 人次';
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            title: { display: true, text: '年月（2001-01～2026-10）' },
+            ticks: { autoSkip: true, maxTicksLimit: 12 },
+            grid: { color: 'rgba(11, 37, 69, 0.06)' }
+          },
+          y: {
+            beginAtZero: true,
+            title: { display: true, text: '郵輪旅客人次' },
+            ticks: {
+              callback: function (value) {
+                return Number(value).toLocaleString('zh-TW');
+              }
+            },
+            grid: { color: 'rgba(11, 37, 69, 0.06)' }
+          }
+        }
+      }
+    });
+  }
+
+  // 圖表 5：門哨進出車輛月趨勢長條圖（2024～2025 真實資料；2026 未發布不延伸）
+  var gate = payload.gate_long || {};
+  var gateCanvas = document.getElementById('gateLongChart');
+  if (gateCanvas) {
+    new ChartCtor(gateCanvas, {
+      type: 'bar',
+      data: {
+        labels: gate.labels || [],
+        datasets: (gate.datasets || []).map(function (ds) {
+          return {
+            label: ds.label,
+            data: ds.data || [],
+            backgroundColor: ds.color,
+            borderColor: ds.color,
+            borderWidth: 1,
+            borderRadius: 3,
+            barPercentage: 0.82,
+            categoryPercentage: 0.72
+          };
+        })
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: {
+            position: 'bottom',
+            labels: { boxWidth: 12, padding: 14 }
+          },
+          tooltip: {
+            callbacks: {
+              label: function (ctx) {
+                var value = ctx.parsed.y;
+                if (value === null || value === undefined || isNaN(Number(value))) {
+                  return ctx.dataset.label + '：尚未發布／無資料';
+                }
+                return ctx.dataset.label + '：' + Number(value).toLocaleString('zh-TW') + ' 輛';
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            title: { display: true, text: '年月（2024-01～2025-12）' },
+            ticks: { autoSkip: true, maxTicksLimit: 12 },
+            grid: { display: false }
+          },
+          y: {
+            beginAtZero: true,
+            title: { display: true, text: '門哨進出車輛（輛）' },
+            ticks: {
+              callback: function (value) {
+                return Number(value).toLocaleString('zh-TW');
+              }
+            },
+            grid: { color: 'rgba(11, 37, 69, 0.06)' }
+          }
+        }
+      }
+    });
+  }
+
+  // 圖表 6：核准排程時數前 10 名碼頭排行橫條圖
+  var berthCanvas = document.getElementById('berthTopChart');
+  if (berthCanvas) {
+    new ChartCtor(berthCanvas, {
+      type: 'bar',
+      data: {
+        labels: berth.labels || [],
+        datasets: [{
+          label: '核准排程時數（小時）',
+          data: berth.values || [],
+          backgroundColor: berth.colors || '#1d6fa5',
+          borderRadius: 4,
+          barPercentage: 0.68,
+          categoryPercentage: 0.82
+        }]
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              label: function (ctx) {
+                var value = ctx.parsed.x;
+                if (value === null || value === undefined || isNaN(Number(value))) {
+                  return '核准排程時數：—';
+                }
+                return '核准排程時數：' + Number(value).toFixed(2) + ' 小時';
+              },
+              afterLabel: function (ctx) {
+                var meta = (berth.meta || [])[ctx.dataIndex] || {};
+                var category = meta.category === 'NON_OPERATIONAL' ? '非作業碼頭' : '作業碼頭';
+                return '碼頭：' + (meta.berth_name || '—') + '／核准配置 ' + Number(meta.approved_alloc_count || 0) + ' 筆／' + category;
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            beginAtZero: true,
+            title: { display: true, text: '核准排程時數（小時）' },
+            grid: { color: 'rgba(11, 37, 69, 0.06)' }
+          },
+          y: {
+            grid: { display: false },
+            ticks: { autoSkip: false, font: { size: 11 } }
+          }
+        }
+      }
+    });
+  }
+});
+</script>
+<?php require __DIR__ . '/../includes/footer.php'; ?>

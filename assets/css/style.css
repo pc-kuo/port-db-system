@@ -1,0 +1,822 @@
+/* =====================================================================
+   港灣動態歸檔、碼頭指泊與營運分析資料庫系統
+   自訂樣式：海事深藍配色、響應式版型
+   ===================================================================== */
+
+:root {
+  --port-navy-900: #071a33;
+  --port-navy-800: #0b2545;
+  --port-navy-700: #13315c;
+  --port-navy-600: #1b3f73;
+  --port-blue-500: #1d6fa5;
+  --port-teal-400: #2a9d8f;
+  --port-gold-400: #f4c95d;
+  --port-gold-500: #e0b443;
+  --port-surface: #f4f7fb;
+  --port-card: #ffffff;
+  --port-border: #dbe5f1;
+  --port-text: #1c2b3a;
+  --port-muted: #5b6b7f;
+  --port-shadow: 0 10px 28px rgba(11, 37, 69, 0.08);
+  --port-radius: 14px;
+}
+
+body {
+  background: var(--port-surface);
+  color: var(--port-text);
+  font-family: "Noto Sans TC", "Microsoft JhengHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+/* ---------- 導覽列 ---------- */
+.port-navbar {
+  background: linear-gradient(135deg, var(--port-navy-900) 0%, var(--port-navy-700) 60%, var(--port-blue-500) 100%);
+  box-shadow: 0 4px 18px rgba(7, 26, 51, 0.35);
+  padding-top: 0.65rem;
+  padding-bottom: 0.65rem;
+}
+
+.port-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: rgba(244, 201, 93, 0.16);
+  border: 1px solid rgba(244, 201, 93, 0.45);
+  color: var(--port-gold-400);
+  font-size: 1.3rem;
+}
+
+.port-brand-title {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  font-size: 1.05rem;
+}
+
+.port-brand-sub {
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.port-navbar .nav-link {
+  color: rgba(255, 255, 255, 0.82);
+  font-weight: 500;
+  border-radius: 8px;
+  padding: 0.5rem 0.85rem;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.port-navbar .nav-link:hover,
+.port-navbar .nav-link:focus {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.port-navbar .nav-link.active {
+  color: var(--port-navy-900);
+  background: var(--port-gold-400);
+}
+
+.port-role-badge {
+  background: rgba(244, 201, 93, 0.2);
+  border: 1px solid rgba(244, 201, 93, 0.55);
+  color: var(--port-gold-400);
+  font-weight: 600;
+}
+
+.port-logout-btn {
+  border-color: rgba(255, 255, 255, 0.5);
+}
+
+.port-auth-area {
+  padding-top: 0.35rem;
+  padding-bottom: 0.35rem;
+}
+
+/* ---------- 按鈕 ---------- */
+.btn-port-primary {
+  background: linear-gradient(135deg, var(--port-navy-700), var(--port-blue-500));
+  border: none;
+  color: #ffffff;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.btn-port-primary:hover,
+.btn-port-primary:focus {
+  background: linear-gradient(135deg, var(--port-navy-800), var(--port-navy-600));
+  color: #ffffff;
+}
+
+.btn-port-accent {
+  background: var(--port-gold-400);
+  border: 1px solid var(--port-gold-400);
+  color: var(--port-navy-900);
+  font-weight: 700;
+}
+
+.btn-port-accent:hover,
+.btn-port-accent:focus {
+  background: #ffd97a;
+  border-color: #ffd97a;
+  color: var(--port-navy-900);
+}
+
+/* ---------- 卡片與區塊 ---------- */
+.port-card {
+  background: var(--port-card);
+  border: 1px solid var(--port-border);
+  border-radius: var(--port-radius);
+  box-shadow: var(--port-shadow);
+}
+
+.port-card-header {
+  background: transparent;
+  border-bottom: 1px solid var(--port-border);
+  padding: 1rem 1.25rem;
+  font-weight: 700;
+  color: var(--port-navy-800);
+}
+
+.port-hero {
+  background: linear-gradient(135deg, var(--port-navy-800), var(--port-navy-600) 65%, var(--port-blue-500));
+  color: #ffffff;
+  border-radius: var(--port-radius);
+  padding: 2rem 1.75rem;
+  box-shadow: var(--port-shadow);
+}
+
+.port-hero h1 {
+  font-size: clamp(1.3rem, 2.3vw, 1.85rem);
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  margin-bottom: 0.5rem;
+}
+
+.port-hero p {
+  color: rgba(255, 255, 255, 0.82);
+  margin-bottom: 0;
+}
+
+.port-stat-card {
+  background: var(--port-card);
+  border: 1px solid var(--port-border);
+  border-left: 4px solid var(--port-blue-500);
+  border-radius: 12px;
+  padding: 1rem 1.15rem;
+  height: 100%;
+  box-shadow: 0 4px 14px rgba(11, 37, 69, 0.05);
+}
+
+.port-stat-card .stat-label {
+  font-size: 0.78rem;
+  color: var(--port-muted);
+  letter-spacing: 0.05em;
+  margin-bottom: 0.25rem;
+}
+
+.port-stat-card .stat-value {
+  font-size: 1.18rem;
+  font-weight: 700;
+  color: var(--port-navy-800);
+  word-break: break-word;
+}
+
+.port-stat-card .stat-sub {
+  font-size: 0.78rem;
+  color: var(--port-muted);
+  margin-top: 0.25rem;
+}
+
+.port-stat-card.accent-teal {
+  border-left-color: var(--port-teal-400);
+}
+
+.port-stat-card.accent-gold {
+  border-left-color: var(--port-gold-400);
+}
+
+/* ---------- 表格 ---------- */
+.port-table thead th {
+  background: var(--port-navy-800);
+  color: #ffffff;
+  font-weight: 600;
+  font-size: 0.86rem;
+  letter-spacing: 0.03em;
+  border-color: var(--port-navy-700);
+  white-space: nowrap;
+}
+
+.port-table tbody tr:hover {
+  background: rgba(29, 111, 165, 0.06);
+}
+
+.port-table td,
+.port-table th {
+  vertical-align: middle;
+}
+
+.port-table code {
+  color: var(--port-blue-500);
+  font-weight: 600;
+}
+
+.port-count-badge {
+  display: inline-block;
+  min-width: 3.2rem;
+  text-align: center;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: rgba(29, 111, 165, 0.1);
+  color: var(--port-navy-700);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 登入卡片 ---------- */
+.port-login-card {
+  border-top: 4px solid var(--port-gold-400);
+}
+
+.port-login-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: rgba(29, 111, 165, 0.1);
+  color: var(--port-navy-700);
+  font-size: 1.8rem;
+}
+
+/* ---------- Flash 與提示 ---------- */
+.port-flash {
+  border-radius: 10px;
+  box-shadow: 0 4px 12px rgba(11, 37, 69, 0.06);
+}
+
+/* ---------- 頁尾 ---------- */
+.port-footer {
+  background: var(--port-navy-900);
+  color: #c7d5e8;
+  font-size: 0.85rem;
+  line-height: 1.7;
+}
+
+/* ---------- 響應式 ---------- */
+@media (max-width: 991.98px) {
+  .port-auth-area {
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    margin-top: 0.5rem;
+    padding-top: 0.75rem;
+  }
+
+  .port-hero {
+    padding: 1.5rem 1.25rem;
+  }
+}
+
+@media (max-width: 575.98px) {
+  .port-brand-title {
+    font-size: 0.95rem;
+  }
+
+  .port-stat-card .stat-value {
+    font-size: 1.05rem;
+  }
+}
+
+/* ---------- 階段 2：前台儀表板、查詢、地圖與分析 ---------- */
+.port-section-title {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--port-navy-800);
+  margin-bottom: 0;
+}
+
+.port-kpi-card {
+  position: relative;
+  overflow: hidden;
+}
+
+.port-kpi-card .kpi-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
+  background: rgba(29, 111, 165, 0.12);
+  color: var(--port-navy-700);
+  font-size: 1.2rem;
+  flex-shrink: 0;
+}
+
+.port-kpi-card.accent-teal .kpi-icon {
+  background: rgba(42, 157, 143, 0.14);
+  color: #1f7a6f;
+}
+
+.port-kpi-card.accent-gold .kpi-icon {
+  background: rgba(244, 201, 93, 0.22);
+  color: #8a6510;
+}
+
+.port-kpi-card.accent-danger .kpi-icon {
+  background: rgba(190, 55, 55, 0.12);
+  color: #a52a2a;
+}
+
+.port-kpi-value {
+  font-size: 1.55rem;
+  font-weight: 800;
+  color: var(--port-navy-800);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.port-kpi-label {
+  font-size: 0.8rem;
+  color: var(--port-muted);
+  letter-spacing: 0.04em;
+}
+
+.port-weather-card {
+  height: 100%;
+  border-left: 4px solid var(--port-blue-500);
+}
+
+.port-weather-card.level-normal {
+  border-left-color: #2a9d8f;
+}
+
+.port-weather-card.level-caution {
+  border-left-color: #e0a800;
+}
+
+.port-weather-card.level-danger {
+  border-left-color: #c0392b;
+}
+
+.port-threshold-note {
+  font-size: 0.78rem;
+  color: var(--port-muted);
+}
+
+.port-chart-box {
+  position: relative;
+  width: 100%;
+  height: 320px;
+}
+
+.port-chart-box.chart-sm {
+  height: 290px;
+}
+
+.port-map {
+  width: 100%;
+  height: 520px;
+  border: 1px solid var(--port-border);
+  border-radius: 12px;
+  z-index: 1;
+}
+
+.port-map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.15rem;
+  font-size: 0.82rem;
+  color: var(--port-text);
+}
+
+.port-legend-swatch {
+  display: inline-block;
+  width: 22px;
+  height: 0;
+  vertical-align: middle;
+  margin-right: 0.35rem;
+  border-top: 3px solid currentColor;
+}
+
+.port-legend-swatch.dashed {
+  border-top-style: dashed;
+}
+
+.port-legend-box {
+  display: inline-block;
+  width: 16px;
+  height: 12px;
+  vertical-align: middle;
+  margin-right: 0.35rem;
+  border: 1px solid currentColor;
+}
+
+.port-filter-card .form-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--port-navy-700);
+  margin-bottom: 0.3rem;
+}
+
+.port-empty-state {
+  padding: 2.5rem 1rem;
+  text-align: center;
+  color: var(--port-muted);
+}
+
+.port-empty-state i {
+  font-size: 2.2rem;
+  color: var(--port-blue-500);
+  opacity: 0.55;
+  display: block;
+  margin-bottom: 0.6rem;
+}
+
+.port-table-sm {
+  font-size: 0.86rem;
+}
+
+.port-table-sm thead th {
+  font-size: 0.8rem;
+}
+
+.port-data-note {
+  font-size: 0.82rem;
+  color: var(--port-muted);
+}
+
+.port-unpublished {
+  color: #8a96a8;
+  opacity: 0.78;
+  font-style: italic;
+  font-weight: 500;
+}
+
+.port-badge-demo {
+  background: #fff3cd;
+  color: #664d03;
+  border: 1px solid #ffe69c;
+  font-weight: 600;
+}
+
+.port-badge-live {
+  background: #d1f2eb;
+  color: #0f5132;
+  border: 1px solid #a3e4d7;
+  font-weight: 600;
+}
+
+.port-map-toolbar .btn.active {
+  background: var(--port-navy-700);
+  border-color: var(--port-navy-700);
+  color: #fff;
+}
+
+.port-marker-popup {
+  min-width: 210px;
+  font-size: 0.86rem;
+  line-height: 1.65;
+}
+
+.port-marker-popup .popup-title {
+  font-weight: 700;
+  color: var(--port-navy-800);
+  margin-bottom: 0.25rem;
+}
+
+@media (max-width: 767.98px) {
+  .port-map {
+    height: 420px;
+  }
+
+  .port-chart-box {
+    height: 280px;
+  }
+}
+
+/* ---------- 階段 3：後台管理、狀態徽章、衝突提示與稽核檢視 ---------- */
+.port-admin-nav {
+  overflow: hidden;
+  position: sticky;
+  top: 88px;
+}
+
+.port-admin-nav-head {
+  background: linear-gradient(135deg, var(--port-navy-800), var(--port-blue-500));
+  color: #ffffff;
+  padding: 1rem 1.1rem;
+}
+
+.port-admin-nav-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: rgba(244, 201, 93, 0.18);
+  border: 1px solid rgba(244, 201, 93, 0.45);
+  color: var(--port-gold-400);
+  font-size: 1.1rem;
+  flex-shrink: 0;
+}
+
+.port-admin-nav-list {
+  padding: 0.35rem 0;
+}
+
+.port-admin-nav-link {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  border: 0;
+  border-left: 3px solid transparent;
+  padding: 0.7rem 0.9rem;
+  color: var(--port-text);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.port-admin-nav-link:hover,
+.port-admin-nav-link:focus {
+  background: rgba(29, 111, 165, 0.08);
+  color: var(--port-navy-800);
+  border-left-color: var(--port-blue-500);
+}
+
+.port-admin-nav-link.active {
+  background: rgba(29, 111, 165, 0.12);
+  color: var(--port-navy-800);
+  border-left-color: var(--port-gold-400);
+}
+
+.port-admin-nav-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: rgba(11, 37, 69, 0.06);
+  color: var(--port-navy-700);
+  font-size: 0.95rem;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.port-admin-nav-link.active .port-admin-nav-icon {
+  background: var(--port-navy-700);
+  color: #ffffff;
+}
+
+.port-admin-nav-desc {
+  color: var(--port-muted);
+  font-size: 0.74rem;
+}
+
+.port-admin-nav-foot {
+  padding: 0.75rem 1rem;
+  border-top: 1px solid var(--port-border);
+  background: #f8fafd;
+}
+
+.port-admin-nav-foot a {
+  color: var(--port-navy-700);
+}
+
+.port-admin-only-badge {
+  background: #fdf0c8;
+  color: #7a5600;
+  border: 1px solid #f0d78a;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.port-module-card {
+  display: block;
+  border: 1px solid var(--port-border);
+  border-left: 4px solid var(--port-blue-500);
+  border-radius: 12px;
+  padding: 0.9rem 1rem;
+  background: #ffffff;
+  color: var(--port-text);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+  box-shadow: 0 3px 10px rgba(11, 37, 69, 0.04);
+}
+
+a.port-module-card:hover,
+a.port-module-card:focus {
+  transform: translateY(-2px);
+  border-color: var(--port-blue-500);
+  box-shadow: 0 8px 20px rgba(11, 37, 69, 0.1);
+  color: var(--port-navy-800);
+}
+
+.port-module-card.locked {
+  background: #f8fafc;
+  border-left-color: #b8c4d3;
+  opacity: 0.86;
+}
+
+.port-module-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: rgba(29, 111, 165, 0.12);
+  color: var(--port-navy-700);
+  font-size: 1.1rem;
+  flex-shrink: 0;
+}
+
+.port-module-card.locked .port-module-icon {
+  background: rgba(91, 107, 127, 0.12);
+  color: var(--port-muted);
+}
+
+/* 狀態徽章（排程、碼頭、船舶、通報、規則、同步共用） */
+.port-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.22rem 0.58rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.35;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.port-status-badge.status-pending {
+  background: #fff4d6;
+  color: #7a5600;
+  border-color: #f4d98b;
+}
+
+.port-status-badge.status-approved,
+.port-status-badge.status-active,
+.port-status-badge.status-resolved,
+.port-status-badge.status-complete {
+  background: #d9f2e5;
+  color: #0f5132;
+  border-color: #a7dfc0;
+}
+
+.port-status-badge.status-rejected,
+.port-status-badge.status-closed,
+.port-status-badge.status-critical,
+.port-status-badge.status-wave {
+  background: #fde2e1;
+  color: #8a1f1f;
+  border-color: #f5b5b2;
+}
+
+.port-status-badge.status-completed,
+.port-status-badge.status-in-progress,
+.port-status-badge.status-maintenance,
+.port-status-badge.status-sev-medium {
+  background: #e0effa;
+  color: #0b4f7a;
+  border-color: #b3d7ef;
+}
+
+.port-status-badge.status-cancelled,
+.port-status-badge.status-missing,
+.port-status-badge.status-open,
+.port-status-badge.status-sev-low {
+  background: #eef1f5;
+  color: #475569;
+  border-color: #d3dbe4;
+}
+
+.port-status-badge.status-sev-high {
+  background: #ffe9d6;
+  color: #8a4300;
+  border-color: #f7c89b;
+}
+
+/* 衝突提示框（排程硬性攔截與檢核失敗） */
+.port-conflict-box {
+  background: #fff5f5;
+  border: 1px solid #f3bcbc;
+  border-left: 5px solid #c0392b;
+  border-radius: 12px;
+  padding: 1rem 1.15rem;
+  color: #6b1c1c;
+  box-shadow: 0 6px 18px rgba(192, 57, 43, 0.1);
+}
+
+.port-conflict-box ul {
+  color: #7a2222;
+}
+
+/* 快速示範衝突測試面板 */
+.port-demo-panel {
+  background: linear-gradient(135deg, #fffbeb 0%, #fff7e0 100%);
+  border: 1px solid #f0d78a;
+  border-left: 5px solid var(--port-gold-500);
+  border-radius: 12px;
+  padding: 1rem 1.1rem;
+  box-shadow: 0 6px 16px rgba(224, 180, 67, 0.12);
+}
+
+.port-demo-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(224, 180, 67, 0.22);
+  color: #8a6510;
+  font-size: 1.1rem;
+  flex-shrink: 0;
+}
+
+.port-demo-item {
+  height: 100%;
+  background: rgba(255, 255, 255, 0.8);
+  border: 1px solid rgba(224, 180, 67, 0.35);
+  border-radius: 10px;
+  padding: 0.65rem 0.8rem;
+  line-height: 1.65;
+}
+
+/* JSON 稽核檢視區塊 */
+.port-json-view {
+  background: #0b1f36;
+  color: #d7e6f5;
+  border: 1px solid #1f3d5e;
+  border-radius: 8px;
+  padding: 0.65rem 0.75rem;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 0.74rem;
+  line-height: 1.55;
+  max-height: 280px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0;
+}
+
+.port-table-actions .btn {
+  min-width: 32px;
+}
+
+@media (max-width: 991.98px) {
+  .port-admin-nav {
+    position: static;
+  }
+}
+
+/* 階段 7C-3：免 F5 自動刷新狀態列（每 60 秒） */
+.port-live-bar {
+  border-left: 4px solid #2a9d8f;
+}
+
+.port-live-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #0f5132;
+  background: #e6f4ea;
+  border: 1px solid #b7dfc2;
+  white-space: nowrap;
+}
+
+.port-live-indicator::before {
+  content: "";
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: #2a9d8f;
+}
+
+.port-live-indicator.is-paused {
+  color: #495057;
+  background: #f1f3f5;
+  border-color: #ced4da;
+}
+
+.port-live-indicator.is-paused::before {
+  background: #adb5bd;
+}
+
+.port-live-indicator.is-error {
+  color: #9a3412;
+  background: #fff7ed;
+  border-color: #fdba74;
+}
+
+.port-live-indicator.is-error::before {
+  background: #ea580c;
+}
