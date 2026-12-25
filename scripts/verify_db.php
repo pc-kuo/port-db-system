@@ -16,6 +16,7 @@ $expectedTables = [
     'weather_forecasts', 'alert_rules', 'users', 'berth_allocations',
     'incidents', 'port_monthly_stats', 'audit_logs', 'sync_logs',
     'navigation_notices', 'artificial_reefs', 'marine_observations',
+    'port_cwa_stations', 'port_data_sources',
 ];
 $expectedViews = [
     'v_vessel_delay_summary',
