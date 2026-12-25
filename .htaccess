@@ -1,0 +1,22 @@
+# Apache 2.4 存取限制（相容 XAMPP 2.4；mod_rewrite 已啟用、AllowOverride All）
+# 保護敏感目錄、設定檔、備份／日誌與版本控制資料，不影響 public/、admin/、assets/ 與根目錄 index.php
+
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # 禁止 HTTP 直接存取敏感目錄與 .git
+    RewriteRule ^(?:config|database|includes|logs|scripts)(?:/|$) - [F,L,NC]
+    RewriteRule ^\.git(?:/|$) - [F,L,NC]
+
+    # 禁止 HTTP 直接存取隱藏設定檔、SQL、日誌、lock、批次檔與暫存檔
+    RewriteRule (?:^|/)\.(?:gitignore|env)$ - [F,L,NC]
+    RewriteRule \.(?:sql|log|lock|bat|tmp)$ - [F,L,NC]
+    RewriteRule \.tmp_ - [F,L,NC]
+</IfModule>
+
+# 檔案層級雙層防護（Apache 2.4）
+<FilesMatch "(^\.(?:gitignore|env|ht)|\.(?:sql|log|lock|bat|tmp)$|\.tmp_)">
+    Require all denied
+</FilesMatch>
