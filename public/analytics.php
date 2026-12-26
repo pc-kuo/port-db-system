@@ -5,12 +5,13 @@ require_once __DIR__ . '/../config/config.php';
 require_once __DIR__ . '/../includes/helpers.php';
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/db.php';
+require_once __DIR__ . '/../includes/port_registry.php';
 require_once __DIR__ . '/../includes/marine_helpers.php';
 
 start_session();
 
 $includeChartJs = true;
-$pageTitle = '雙港營運統計';
+$pageTitle = '9 港營運統計';
 
 $dbError = null;
 $years = [];
@@ -19,9 +20,53 @@ $monthlyRows = [];
 $longTermRows = [];
 $berthRows = [];
 $cwaComparison = null;
+$allPorts = [];
+$validPortCodes = [];
+$monthlyPortCodes = [];
+$nonMonthlyPorts = [];
+$requestedPort = 'ALL';
+$selectedPort = 'ALL';
+$portScopeInvalid = false;
+$portPalette = [
+    'TWKHH' => '#1d6fa5',
+    'TWKEL' => '#2a9d8f',
+    'TWTPE' => '#e0a800',
+    'TWTXG' => '#7c5cbf',
+    'TWHUN' => '#c0392b',
+    'TWSUO' => '#0f766e',
+    'TWAPG' => '#c2410c',
+];
+$fallbackColors = ['#1d6fa5', '#2a9d8f', '#e0a800', '#7c5cbf', '#c0392b', '#0f766e', '#c2410c', '#8d99ae'];
+
+$requestedPortRaw = $_GET['port'] ?? 'ALL';
+if (is_string($requestedPortRaw)) {
+    $requestedPort = strtoupper(trim($requestedPortRaw));
+}
+if ($requestedPort === '') {
+    $requestedPort = 'ALL';
+}
 
 try {
     $pdo = db();
+
+    // 階段 8C-2：動態 9 港白名單與月報覆蓋（7 港具月報，TWBDA／TWMZG 無月報）
+    $validPortCodes = get_valid_port_codes($pdo);
+    $allPorts = get_all_ports($pdo);
+    foreach ($allPorts as $portRow) {
+        if ((int) ($portRow['has_monthly_stats'] ?? 0) === 1) {
+            $monthlyPortCodes[] = (string) $portRow['port_code'];
+        } else {
+            $nonMonthlyPorts[] = [
+                'port_code' => (string) $portRow['port_code'],
+                'port_name' => (string) $portRow['port_name'],
+            ];
+        }
+    }
+    if ($requestedPort !== 'ALL' && in_array($requestedPort, $validPortCodes, true)) {
+        $selectedPort = $requestedPort;
+    } elseif ($requestedPort !== 'ALL') {
+        $portScopeInvalid = true;
+    }
 
     // 動態讀取可選年度
     $stmt = $pdo->prepare('SELECT DISTINCT stat_year FROM v_port_monthly_kpi ORDER BY stat_year DESC');
@@ -49,15 +94,21 @@ try {
         );
         $stmt->bindValue(':stat_year', $selectedYear, PDO::PARAM_INT);
         $stmt->execute();
-        $monthlyRows = $stmt->fetchAll();
+        $allMonthlyRows = $stmt->fetchAll();
+        $monthlyRows = $selectedPort === 'ALL'
+            ? $allMonthlyRows
+            : array_values(array_filter(
+                $allMonthlyRows,
+                static fn (array $r): bool => (string) $r['port_code'] === $selectedPort
+            ));
     }
 
-    // 郵輪旅客（8366）與門哨車輛（43488／43479）長期月序列（僅 TWKHH／TWKEL）
+    // 郵輪旅客（8366）與門哨車輛（43488／43479）長期月序列（動態 7 港 has_monthly_stats=1）
     $stmt = $pdo->prepare(
-        "SELECT port_code, stat_year, stat_month, cruise_passengers, gate_vehicles
+        'SELECT port_code, stat_year, stat_month, cruise_passengers, gate_vehicles
            FROM v_port_monthly_kpi
-          WHERE port_code IN ('TWKHH', 'TWKEL')
-          ORDER BY stat_year ASC, stat_month ASC, port_code ASC"
+          WHERE port_code IN (SELECT port_code FROM ports WHERE has_monthly_stats = 1)
+          ORDER BY stat_year ASC, stat_month ASC, port_code ASC'
     );
     $stmt->execute();
     $longTermRows = $stmt->fetchAll();
@@ -74,10 +125,40 @@ try {
     $stmt->execute();
     $berthRows = $stmt->fetchAll();
 
-    // 階段 7C-2：中央氣象署即時海況／潮位實測對照（獨立 try/catch，不影響既有統計）
-    $cwaComparison = marine_comparison_data($pdo);
+    // 階段 7C-2／8C-2：中央氣象署即時海況／潮位實測對照（動態 9 港 18 站，可依 ?port= 篩選）
+    $allMarineComparison = marine_comparison_data($pdo);
+    if ($allMarineComparison === null) {
+        $cwaComparison = null;
+    } elseif ($selectedPort === 'ALL') {
+        $cwaComparison = $allMarineComparison;
+    } else {
+        $cwaComparison = isset($allMarineComparison[$selectedPort])
+            ? [$selectedPort => $allMarineComparison[$selectedPort]]
+            : [];
+    }
 } catch (Throwable $e) {
     $dbError = $e->getMessage();
+}
+
+$selectedPortName = '全部 9 港';
+$selectedPortHasMonthly = $selectedPort === 'ALL';
+foreach ($allPorts as $portRow) {
+    if ((string) $portRow['port_code'] === $selectedPort) {
+        $selectedPortName = (string) $portRow['port_name'] . '（' . $selectedPort . '）';
+        $selectedPortHasMonthly = (int) ($portRow['has_monthly_stats'] ?? 0) === 1;
+        break;
+    }
+}
+$nonMonthlyNames = array_map(
+    static fn (array $p): string => $p['port_name'] . '（' . $p['port_code'] . '）',
+    $nonMonthlyPorts
+);
+$nonMonthlyText = $nonMonthlyNames !== [] ? implode('、', $nonMonthlyNames) : '—';
+$activeMonthlyCodes = [];
+if ($selectedPort === 'ALL') {
+    $activeMonthlyCodes = $monthlyPortCodes;
+} elseif (in_array($selectedPort, $monthlyPortCodes, true)) {
+    $activeMonthlyCodes = [$selectedPort];
 }
 
 $monthLabels = [];
@@ -85,22 +166,29 @@ for ($month = 1; $month <= 12; $month++) {
     $monthLabels[] = $month . '月';
 }
 
-$series = [
-    'TWKHH' => [
-        'name' => '高雄港',
-        'color' => '#1d6fa5',
+$series = [];
+$portNameByCode = [];
+$portColorByCode = [];
+$paletteIndex = 0;
+foreach ($allPorts as $portRow) {
+    $code = (string) $portRow['port_code'];
+    $portNameByCode[$code] = (string) $portRow['port_name'];
+    $portColorByCode[$code] = $portPalette[$code] ?? $fallbackColors[$paletteIndex % count($fallbackColors)];
+    $paletteIndex++;
+    if ((int) ($portRow['has_monthly_stats'] ?? 0) !== 1) {
+        continue;
+    }
+    if ($selectedPort !== 'ALL' && $code !== $selectedPort) {
+        continue;
+    }
+    $series[$code] = [
+        'name' => (string) $portRow['port_name'],
+        'color' => $portColorByCode[$code],
         'teu' => array_fill(0, 12, null),
         'mom' => array_fill(0, 12, null),
         'cargo' => array_fill(0, 12, null),
-    ],
-    'TWKEL' => [
-        'name' => '基隆港',
-        'color' => '#2a9d8f',
-        'teu' => array_fill(0, 12, null),
-        'mom' => array_fill(0, 12, null),
-        'cargo' => array_fill(0, 12, null),
-    ],
-];
+    ];
+}
 
 // 貨物吞吐量（8369）未發布判定：data_source 不含 8369 且 cargo_throughput_mt 為 0（或 NULL）
 // 例：TWPORT_8365_8368 的 2026-09、2026-10 為尚未發布，不可當成實際 0 吞吐量。
@@ -120,9 +208,12 @@ foreach ($monthlyRows as $row) {
 foreach ($monthlyRows as $row) {
     $portCode = (string) $row['port_code'];
     if (!isset($series[$portCode])) {
+        if ($selectedPort !== 'ALL' && $portCode !== $selectedPort) {
+            continue;
+        }
         $series[$portCode] = [
             'name' => (string) $row['port_name'],
-            'color' => '#8d99ae',
+            'color' => $portColorByCode[$portCode] ?? '#8d99ae',
             'teu' => array_fill(0, 12, null),
             'mom' => array_fill(0, 12, null),
             'cargo' => array_fill(0, 12, null),
@@ -152,14 +243,13 @@ foreach ($monthlyRows as $row) {
 }
 
 // 郵輪旅客長期序列：NULL 保留為 null（2001～2011 無來源資料，不可誤標 0）。
-$cruiseMap = [
-    'TWKHH' => [],
-    'TWKEL' => [],
-];
-$gateMap = [
-    'TWKHH' => [],
-    'TWKEL' => [],
-];
+// 階段 8C-2：動態 7 港（has_monthly_stats=1），可依 ?port= 單港檢視。
+$cruiseMap = [];
+$gateMap = [];
+foreach ($monthlyPortCodes as $mc) {
+    $cruiseMap[$mc] = [];
+    $gateMap[$mc] = [];
+}
 $cruiseMinYm = null;
 $cruiseMaxYm = null;
 foreach ($longTermRows as $row) {
@@ -170,6 +260,9 @@ foreach ($longTermRows as $row) {
     $year = (int) $row['stat_year'];
     $month = (int) $row['stat_month'];
     if ($month < 1 || $month > 12) {
+        continue;
+    }
+    if (!in_array($portCode, $activeMonthlyCodes, true)) {
         continue;
     }
     $ym = $year * 100 + $month;
@@ -184,7 +277,10 @@ foreach ($longTermRows as $row) {
 }
 
 $cruiseLongLabels = [];
-$cruiseLongSeries = ['TWKHH' => [], 'TWKEL' => []];
+$cruiseLongSeries = [];
+foreach ($activeMonthlyCodes as $mc) {
+    $cruiseLongSeries[$mc] = [];
+}
 $cruiseFirstLabel = null;
 $cruiseLastLabel = null;
 if ($cruiseMinYm !== null && $cruiseMaxYm !== null && $cruiseMinYm <= $cruiseMaxYm) {
@@ -197,7 +293,7 @@ if ($cruiseMinYm !== null && $cruiseMaxYm !== null && $cruiseMinYm <= $cruiseMax
         $label = sprintf('%d-%02d', $cursorYear, $cursorMonth);
         $cruiseLongLabels[] = $label;
         $hasCruiseValue = false;
-        foreach (['TWKHH', 'TWKEL'] as $portCode) {
+        foreach ($activeMonthlyCodes as $portCode) {
             $value = $cruiseMap[$portCode][$ym] ?? null;
             $cruiseLongSeries[$portCode][] = $value;
             if ($value !== null) {
@@ -218,15 +314,56 @@ if ($cruiseMinYm !== null && $cruiseMaxYm !== null && $cruiseMinYm <= $cruiseMax
     }
 }
 
-// 門哨進出車輛：2024～2025 為真實年度資料；2026 官方尚未發布，圖表不延伸也不以 0 表示。
+// 門哨進出車輛：依實際有值年份動態產生標籤（官方年報 2024～2025；2026 尚未發布不延伸、不以 0 表示）。
+$gateMinYm = null;
+$gateMaxYm = null;
+foreach ($activeMonthlyCodes as $mc) {
+    foreach ($gateMap[$mc] as $ym => $value) {
+        if ($value === null) {
+            continue;
+        }
+        if ($gateMinYm === null || $ym < $gateMinYm) {
+            $gateMinYm = $ym;
+        }
+        if ($gateMaxYm === null || $ym > $gateMaxYm) {
+            $gateMaxYm = $ym;
+        }
+    }
+}
 $gateLongLabels = [];
-$gateLongSeries = ['TWKHH' => [], 'TWKEL' => []];
-for ($gateYear = 2024; $gateYear <= 2025; $gateYear++) {
-    for ($gateMonth = 1; $gateMonth <= 12; $gateMonth++) {
-        $gateLongLabels[] = sprintf('%d-%02d', $gateYear, $gateMonth);
-        $ym = $gateYear * 100 + $gateMonth;
-        foreach (['TWKHH', 'TWKEL'] as $portCode) {
-            $gateLongSeries[$portCode][] = $gateMap[$portCode][$ym] ?? null;
+$gateLongSeries = [];
+foreach ($activeMonthlyCodes as $mc) {
+    $gateLongSeries[$mc] = [];
+}
+$gateFirstLabel = null;
+$gateLastLabel = null;
+if ($gateMinYm !== null && $gateMaxYm !== null && $gateMinYm <= $gateMaxYm) {
+    $gYear = intdiv($gateMinYm, 100);
+    $gMonth = $gateMinYm % 100;
+    $gMaxYear = intdiv($gateMaxYm, 100);
+    $gMaxMonth = $gateMaxYm % 100;
+    while ($gYear < $gMaxYear || ($gYear === $gMaxYear && $gMonth <= $gMaxMonth)) {
+        $label = sprintf('%d-%02d', $gYear, $gMonth);
+        $ym = $gYear * 100 + $gMonth;
+        $gateLongLabels[] = $label;
+        $hasGateValue = false;
+        foreach ($activeMonthlyCodes as $portCode) {
+            $value = $gateMap[$portCode][$ym] ?? null;
+            $gateLongSeries[$portCode][] = $value;
+            if ($value !== null) {
+                $hasGateValue = true;
+            }
+        }
+        if ($hasGateValue) {
+            if ($gateFirstLabel === null) {
+                $gateFirstLabel = $label;
+            }
+            $gateLastLabel = $label;
+        }
+        $gMonth++;
+        if ($gMonth > 12) {
+            $gMonth = 1;
+            $gYear++;
         }
     }
 }
@@ -274,6 +411,23 @@ foreach ($berthRows as $berth) {
     ];
 }
 
+$cruiseLongDatasets = [];
+$gateLongDatasets = [];
+foreach ($activeMonthlyCodes as $mc) {
+    $mcName = $portNameByCode[$mc] ?? $mc;
+    $mcColor = $portColorByCode[$mc] ?? '#8d99ae';
+    $cruiseLongDatasets[] = [
+        'label' => $mcName . '（' . $mc . '）',
+        'data' => $cruiseLongSeries[$mc] ?? [],
+        'color' => $mcColor,
+    ];
+    $gateLongDatasets[] = [
+        'label' => $mcName . '（' . $mc . '）',
+        'data' => $gateLongSeries[$mc] ?? [],
+        'color' => $mcColor,
+    ];
+}
+
 $analyticsPayload = [
     'monthly' => [
         'labels' => $monthLabels,
@@ -283,33 +437,11 @@ $analyticsPayload = [
     ],
     'cruise_long' => [
         'labels' => $cruiseLongLabels,
-        'datasets' => [
-            [
-                'label' => '高雄港（TWKHH）',
-                'data' => $cruiseLongSeries['TWKHH'],
-                'color' => '#1d6fa5',
-            ],
-            [
-                'label' => '基隆港（TWKEL）',
-                'data' => $cruiseLongSeries['TWKEL'],
-                'color' => '#2a9d8f',
-            ],
-        ],
+        'datasets' => $cruiseLongDatasets,
     ],
     'gate_long' => [
         'labels' => $gateLongLabels,
-        'datasets' => [
-            [
-                'label' => '高雄港（TWKHH）',
-                'data' => $gateLongSeries['TWKHH'],
-                'color' => '#1d6fa5',
-            ],
-            [
-                'label' => '基隆港（TWKEL）',
-                'data' => $gateLongSeries['TWKEL'],
-                'color' => '#2a9d8f',
-            ],
-        ],
+        'datasets' => $gateLongDatasets,
     ],
     'berth' => [
         'labels' => $berthLabels,
@@ -346,8 +478,8 @@ require __DIR__ . '/../includes/header.php';
 <div class="port-hero mb-4">
   <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-start gap-3">
     <div>
-      <h1>雙港營運統計與碼頭使用率</h1>
-      <p>比較高雄港與基隆港貨櫃 TEU、貨物吞吐量、郵輪旅客人次與門哨進出車輛月趨勢，並依核准排程時數檢視碼頭使用排行。</p>
+      <h1>9 港營運統計與碼頭使用率</h1>
+      <p>檢視 9 港中具月營運統計之 <?= h((string) count($monthlyPortCodes)) ?> 港貨櫃 TEU、貨物吞吐量、郵輪旅客人次與門哨進出車輛月趨勢（<?= h($nonMonthlyText) ?> 無月報），並依核准排程時數檢視碼頭使用排行。</p>
     </div>
     <div class="text-lg-end">
       <span class="badge rounded-pill text-bg-light text-dark px-3 py-2">資料來源：v_port_monthly_kpi／v_berth_utilization／marine_observations</span>
@@ -366,11 +498,21 @@ require __DIR__ . '/../includes/header.php';
 <div class="card port-card mb-4">
   <div class="card-body d-flex flex-wrap align-items-center justify-content-between gap-3">
     <div>
-      <div class="port-section-title"><i class="bi bi-calendar3 me-1"></i>統計年份</div>
-      <div class="small text-muted mt-1">年度選項由 v_port_monthly_kpi 現有 stat_year 動態產生，預設為最新年度。</div>
+      <div class="port-section-title"><i class="bi bi-calendar3 me-1"></i>統計範圍（動態 9 港 / 7 港月報）</div>
+      <div class="small text-muted mt-1">目前範圍：<strong><?= h($selectedPortName) ?></strong>；年度選項由 v_port_monthly_kpi 現有 stat_year 動態產生，預設為最新年度。<?= h($nonMonthlyText) ?> 無月營運統計，不臆造數字。</div>
     </div>
     <form method="get" action="<?= h(BASE_URL . '/public/analytics.php') ?>" class="d-flex flex-wrap align-items-center gap-2">
-      <label for="stat-year" class="form-label mb-0 small fw-semibold">選擇年度</label>
+      <label for="stat-port" class="form-label mb-0 small fw-semibold">港口</label>
+      <select id="stat-port" name="port" class="form-select form-select-sm" style="width: auto;">
+        <option value="ALL"<?= $selectedPort === 'ALL' ? ' selected' : '' ?>>全部 9 港（7 港月報）</option>
+        <?php foreach ($allPorts as $portOption): ?>
+          <?php $optCode = (string) $portOption['port_code']; ?>
+          <option value="<?= h($optCode) ?>"<?= $selectedPort === $optCode ? ' selected' : '' ?>>
+            <?= h((string) $portOption['port_name']) ?>（<?= h($optCode) ?>）<?= (int) ($portOption['has_monthly_stats'] ?? 0) === 1 ? '' : '－無月報' ?>
+          </option>
+        <?php endforeach; ?>
+      </select>
+      <label for="stat-year" class="form-label mb-0 small fw-semibold ms-2">年度</label>
       <select id="stat-year" name="year" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
         <?php if ($years === []): ?>
           <option value="">無資料</option>
@@ -381,24 +523,40 @@ require __DIR__ . '/../includes/header.php';
         <?php endif; ?>
       </select>
       <button type="submit" class="btn btn-sm btn-port-primary">套用</button>
+      <a href="<?= h(BASE_URL . '/public/analytics.php') ?>" class="btn btn-sm btn-outline-secondary">重設</a>
     </form>
   </div>
 </div>
+
+<?php if ($portScopeInvalid): ?>
+  <div class="alert alert-warning" role="alert">
+    <i class="bi bi-exclamation-triangle-fill me-1"></i>查無指定的港口代碼，已改為顯示全部 9 港。
+  </div>
+<?php endif; ?>
+
+<?php if ($selectedPort !== 'ALL' && !$selectedPortHasMonthly): ?>
+  <div class="alert alert-warning d-flex align-items-start gap-2 mb-4" role="note">
+    <i class="bi bi-exclamation-triangle-fill mt-1"></i>
+    <div class="small">
+      <strong><?= h($selectedPortName) ?> 無月營運統計資料：</strong>port_data_sources 將月報來源標記為 UNAVAILABLE，本頁不臆造月報數字；仍可查看該港中央氣象署即時海況／潮位實測對照。
+    </div>
+  </div>
+<?php endif; ?>
 
 <div class="alert alert-info d-flex align-items-start gap-2 mb-4" role="note">
   <i class="bi bi-info-circle-fill mt-1"></i>
   <div class="small">
     <strong>資料發布進度：</strong>8365／8368 最新至 2026-10；8369 貨物吞吐量最新至 2026-08（2026-09、2026-10 尚未發布）；
     8366 郵輪旅客人次 <?= h(($cruiseFirstLabel ?? '—') . '～' . ($cruiseLastLabel ?? '—')) ?>（2001～2011 無來源資料，維持 NULL／表格以「—」呈現，不誤標 0）；
-    43488／43479 門哨進出車輛涵蓋 2024～2025 年（2026 官方尚未發布）。
-    尚未發布月份之貨物吞吐量以「尚未發布」淡化顯示、月成長率以「—」呈現，圖表資料輸出 JSON <code>null</code> 斷點，不以 0 誤導。
+    43488／43479 門哨進出車輛涵蓋 <?= h(($gateFirstLabel ?? '—') . '～' . ($gateLastLabel ?? '—')) ?>（2026 官方尚未發布；蘇澳港門哨欄位為 NULL、花蓮港 2025 門哨為 0）。
+    <?= h($nonMonthlyText) ?> 無月報資料；尚未發布月份之貨物吞吐量以「尚未發布」淡化顯示、月成長率以「—」呈現，圖表資料輸出 JSON <code>null</code> 斷點，不以 0 誤導。
   </div>
 </div>
 
 <!-- 階段 7C-2：中央氣象署即時海況／潮位實測對照 -->
 <div class="card port-card mb-4">
   <div class="port-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-    <span><i class="bi bi-water me-1"></i>中央氣象署即時海況／潮位實測對照（雙港代表測站）</span>
+    <span><i class="bi bi-water me-1"></i>中央氣象署即時海況／潮位實測對照（9 港 18 站代表測站）</span>
     <span class="small text-muted fw-normal">實測：marine_observations（O-B0075-001 數值；O-B0076-001 測站中繼資料）｜預報：Open-Meteo weather_forecasts</span>
   </div>
   <div class="card-body">
@@ -498,7 +656,7 @@ require __DIR__ . '/../includes/header.php';
         </table>
       </div>
       <div class="port-data-note mt-3">
-        <i class="bi bi-info-circle me-1"></i>代表測站以 O-B0076-001 測站座標挑選各港港心 35 公里內最近浮標站與潮位站（COMC08 彌陀資料浮標、C4P01 高雄潮位站、OAC004 潮境浮標、C4B01 基隆潮位站）；
+        <i class="bi bi-info-circle me-1"></i>代表測站由 <code>port_cwa_stations</code> 與 O-B0076-001 測站中繼資料動態挑選各港港心 35 公里內最近浮標站與潮位站（9 港共 18 站）；
         Open-Meteo 預報為最接近觀測時間之網格預報值。缺測值（None／-／-99／-999）一律清洗為 NULL，前台誠實顯示「—／缺測」，不顯示 -99 或假 0。
       </div>
     <?php endif; ?>
@@ -510,7 +668,7 @@ require __DIR__ . '/../includes/header.php';
   <div class="col-12 col-xl-6">
     <div class="card port-card h-100">
       <div class="port-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-        <span><i class="bi bi-graph-up-arrow me-1"></i>高雄港 vs 基隆港貨櫃 TEU 月趨勢</span>
+        <span><i class="bi bi-graph-up-arrow me-1"></i>各港貨櫃 TEU 月趨勢（<?= h($selectedPort === 'ALL' ? count($activeMonthlyCodes) . ' 港' : $selectedPortName) ?>）</span>
         <span class="badge text-bg-light border text-muted"><?= h((string) $selectedYear) ?> 年</span>
       </div>
       <div class="card-body">
@@ -521,7 +679,7 @@ require __DIR__ . '/../includes/header.php';
           </div>
         <?php else: ?>
           <div class="port-chart-box">
-            <canvas id="teuTrendChart" aria-label="高雄港與基隆港貨櫃 TEU 月趨勢折線圖" role="img"></canvas>
+            <canvas id="teuTrendChart" aria-label="所選港口貨櫃 TEU 月趨勢折線圖" role="img"></canvas>
           </div>
           <div class="port-data-note mt-2">單位：TEU（二十呎標準貨櫃當量）；缺資料月份保留空白。</div>
         <?php endif; ?>
@@ -544,7 +702,7 @@ require __DIR__ . '/../includes/header.php';
           </div>
         <?php else: ?>
           <div class="port-chart-box">
-            <canvas id="teuMomChart" aria-label="高雄港與基隆港貨櫃 TEU 月成長率長條圖" role="img"></canvas>
+            <canvas id="teuMomChart" aria-label="所選港口貨櫃 TEU 月成長率長條圖" role="img"></canvas>
           </div>
           <div class="port-data-note mt-2">首月無前月比較基準時 teu_mom_pct 為 NULL，圖表保留空白間距，不以 0% 呈現。</div>
         <?php endif; ?>
@@ -556,7 +714,7 @@ require __DIR__ . '/../includes/header.php';
 <!-- 圖表 3：貨物吞吐量月趨勢（未發布月份以 null 斷點呈現） -->
 <div class="card port-card mb-4">
   <div class="port-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-    <span><i class="bi bi-graph-up me-1"></i>高雄港 vs 基隆港貨物吞吐量月趨勢</span>
+    <span><i class="bi bi-graph-up me-1"></i>各港貨物吞吐量月趨勢（<?= h($selectedPort === 'ALL' ? count($activeMonthlyCodes) . ' 港' : $selectedPortName) ?>）</span>
     <span class="badge text-bg-light border text-muted"><?= h((string) $selectedYear) ?> 年｜8369 最新至 2026-08</span>
   </div>
   <div class="card-body">
@@ -567,7 +725,7 @@ require __DIR__ . '/../includes/header.php';
       </div>
     <?php else: ?>
       <div class="port-chart-box">
-        <canvas id="cargoTrendChart" aria-label="高雄港與基隆港貨物吞吐量月趨勢折線圖" role="img"></canvas>
+        <canvas id="cargoTrendChart" aria-label="所選港口貨物吞吐量月趨勢折線圖" role="img"></canvas>
       </div>
       <div class="port-data-note mt-2">單位：公噸；8369 尚未發布月份以 JSON null 輸出，圖表保留斷點（spanGaps=false），不以 0 掉崖。</div>
     <?php endif; ?>
@@ -577,16 +735,16 @@ require __DIR__ . '/../includes/header.php';
 <!-- 圖表 4：郵輪旅客人次長期月趨勢（2012-01～2026-10；2001-2011 NULL 斷點） -->
 <div class="card port-card mb-4">
   <div class="port-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-    <span><i class="bi bi-graph-up me-1"></i>高雄港 vs 基隆港郵輪旅客人次月趨勢</span>
+    <span><i class="bi bi-graph-up me-1"></i>各港郵輪旅客人次月趨勢（<?= h($selectedPort === 'ALL' ? count($activeMonthlyCodes) . ' 港' : $selectedPortName) ?>）</span>
     <span class="badge text-bg-light border text-muted">8366 最新至 2026-10</span>
   </div>
   <div class="card-body">
     <div class="port-chart-box">
-      <canvas id="cruiseLongChart" aria-label="高雄港與基隆港郵輪旅客人次長期月趨勢折線圖" role="img"></canvas>
+      <canvas id="cruiseLongChart" aria-label="所選港口郵輪旅客人次長期月趨勢折線圖" role="img"></canvas>
     </div>
     <div class="port-data-note mt-2">
-      口徑：<strong>郵輪母港人次＋郵輪掛靠港人次</strong>（去空白／逗號後相加）；僅 TWKHH／TWKEL。
-      2001-01～2011-12 無來源資料，維持 NULL／圖表空白（表格以「—」顯示），不誤標為 0；資料自 2012-01 起至 2026-10。
+      口徑：<strong>郵輪母港人次＋郵輪掛靠港人次</strong>（去空白／逗號後相加）；依 <code>ports.has_monthly_stats=1</code> 動態呈現 7 港（<?= h($nonMonthlyText) ?> 無月報）。
+      2001-01～2011-12 無來源資料，維持 NULL／圖表空白（表格以「—」顯示），不誤標為 0；資料自 2012-01 起至 2026-10；缺值維持 <code>null</code>。
     </div>
   </div>
 </div>
@@ -594,16 +752,16 @@ require __DIR__ . '/../includes/header.php';
 <!-- 圖表 5：門哨進出車輛月趨勢（2024～2025 真實資料；2026 官方尚未發布） -->
 <div class="card port-card mb-4">
   <div class="port-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-    <span><i class="bi bi-bar-chart-line me-1"></i>高雄港 vs 基隆港門哨進出車輛月趨勢</span>
-    <span class="badge text-bg-light border text-muted">2024～2025 真實資料</span>
+    <span><i class="bi bi-bar-chart-line me-1"></i>各港門哨進出車輛月趨勢（<?= h($selectedPort === 'ALL' ? count($activeMonthlyCodes) . ' 港' : $selectedPortName) ?>）</span>
+    <span class="badge text-bg-light border text-muted"><?= h(($gateFirstLabel ?? '—') . '～' . ($gateLastLabel ?? '—')) ?> 真實資料</span>
   </div>
   <div class="card-body">
     <div class="port-chart-box">
-      <canvas id="gateLongChart" aria-label="高雄港與基隆港門哨進出車輛月趨勢長條圖" role="img"></canvas>
+      <canvas id="gateLongChart" aria-label="所選港口門哨進出車輛月趨勢長條圖" role="img"></canvas>
     </div>
     <div class="port-data-note mt-2">
-      口徑：同月 In＋Out 進出車輛數（去千分位）；2024 年為 113 年官方年報一次性回補（43488／43479），2025 年為 114 年官方年報（43488／43479）。
-      <strong>2026 年官方尚未發布</strong>，不延伸圖表、不以 0 表示；年度明細表 2026 年顯示「尚未發布」。
+      口徑：同月 In＋Out 進出車輛數（去千分位）；2024 年為 113 年官方年報一次性回補（43488／43479，僅高雄／基隆），2025 年為 114 年官方年報（43488／43479）。
+      誠實標註：<strong>2026 年官方尚未發布</strong>，不延伸圖表、不以 0 表示；<strong>蘇澳港（TWSUO）門哨欄位為 NULL</strong>、<strong>花蓮港（TWHUN）2025 年門哨為 0</strong>、其餘港口自 2025 年起有值；年度明細表 2026 年顯示「尚未發布」。
     </div>
   </div>
 </div>
@@ -988,7 +1146,12 @@ document.addEventListener('DOMContentLoaded', function () {
         },
         scales: {
           x: {
-            title: { display: true, text: '年月（2001-01～2026-10）' },
+            title: {
+              display: true,
+              text: '年月（' + ((cruise.labels && cruise.labels.length > 0)
+                ? (cruise.labels[0] + '～' + cruise.labels[cruise.labels.length - 1])
+                : '無資料') + '）'
+            },
             ticks: { autoSkip: true, maxTicksLimit: 12 },
             grid: { color: 'rgba(11, 37, 69, 0.06)' }
           },
@@ -1051,7 +1214,12 @@ document.addEventListener('DOMContentLoaded', function () {
         },
         scales: {
           x: {
-            title: { display: true, text: '年月（2024-01～2025-12）' },
+            title: {
+              display: true,
+              text: '年月（' + ((gate.labels && gate.labels.length > 0)
+                ? (gate.labels[0] + '～' + gate.labels[gate.labels.length - 1])
+                : '無資料') + '）'
+            },
             ticks: { autoSkip: true, maxTicksLimit: 12 },
             grid: { display: false }
           },

@@ -4,18 +4,20 @@ declare(strict_types=1);
 /**
  * 階段 7C-1：唯讀海域與礙航圖資 GeoJSON 端點。
  *
- * - GET public/api_gis.php?layer=notices&port=TWKHH|TWKEL|ALL&active=1|0
- * - GET public/api_gis.php?layer=reefs&port=TWKHH|TWKEL|ALL
+ * - GET public/api_gis.php?layer=notices&port=ALL|{9 港代碼}&active=1|0
+ * - GET public/api_gis.php?layer=reefs&port=ALL|{9 港代碼}
  * - 僅回傳公開圖資欄位，不洩漏任何內部帳號或個資。
  * - 全部使用 PDO Prepared Statements；layer／port／active 皆以白名單驗證，非法參數回傳 HTTP 400 JSON。
+ * - 階段 8C-2：port 白名單改由 includes/port_registry.php 動態讀取 ports（ALL＋9 港）。
  * - notices 僅回傳具合法 geometry 的公告；active=1 僅回傳未過期或 end_date 為 NULL 者；
- *   port=ALL 時最多回傳 300 筆，port=TWKHH／TWKEL 時依港口篩選。
+ *   port=ALL 時最多回傳 300 筆（truncated=true），指定港口時依 near_port 篩選。
  */
 
 date_default_timezone_set('Asia/Taipei');
 
 require_once __DIR__ . '/../config/config.php';
 require_once __DIR__ . '/../includes/db.php';
+require_once __DIR__ . '/../includes/port_registry.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, max-age=0');
@@ -73,11 +75,11 @@ if (!in_array($layer, ['notices', 'reefs'], true)) {
 $port = 'ALL';
 if (array_key_exists('port', $_GET)) {
     if (!is_string($_GET['port'])) {
-        api_gis_error(400, '非法的 port 參數；合法值：TWKHH、TWKEL、ALL。');
+        api_gis_error(400, '非法的 port 參數；合法值：ALL 或系統登錄之港口代碼。');
     }
     $port = strtoupper(trim($_GET['port']));
-    if (!in_array($port, ['TWKHH', 'TWKEL', 'ALL'], true)) {
-        api_gis_error(400, '不支援的 port 參數；合法值：TWKHH、TWKEL、ALL。');
+    if ($port === '') {
+        api_gis_error(400, '非法的 port 參數；合法值：ALL 或系統登錄之港口代碼。');
     }
 }
 
@@ -98,6 +100,20 @@ try {
 } catch (Throwable $e) {
     error_log('[api_gis] DB connection failed: ' . $e->getMessage());
     api_gis_error(500, '圖資查詢失敗，請稍後再試。');
+}
+
+// 動態港口白名單（ALL＋ports 表全部港口代碼，目前 9 港）
+try {
+    $validPortCodes = get_valid_port_codes($pdo);
+} catch (Throwable $e) {
+    error_log('[api_gis] port whitelist failed: ' . $e->getMessage());
+    api_gis_error(500, '圖資查詢失敗，請稍後再試。');
+}
+if ($port !== 'ALL' && !in_array($port, $validPortCodes, true)) {
+    api_gis_error(
+        400,
+        '不支援的 port 參數；合法值：ALL、' . implode('、', $validPortCodes) . '。'
+    );
 }
 
 try {

@@ -20,24 +20,21 @@ $gisStats = [
         'total' => 0,
         'active' => 0,
         'valid_geometry' => 0,
-        'twkhh' => 0,
-        'twkel' => 0,
+        'by_port' => [],
         'other' => 0,
         'last_synced_at' => null,
     ],
     'reefs' => [
         'total' => 0,
-        'twkhh' => 0,
-        'twkel' => 0,
+        'by_port' => [],
         'other' => 0,
         'last_synced_at' => null,
     ],
 ];
 
-$views = [
-    'khh' => ['lat' => 22.575, 'lng' => 120.170, 'zoom' => 12],
-    'kel' => ['lat' => 25.1346, 'lng' => 121.7418, 'zoom' => 12],
-];
+// 階段 8C-2：動態 9 港視野與 portCodes（由 ports 表建立，不再硬寫雙港）
+$views = [];
+$portCodes = [];
 
 $toNullableFloat = static function (mixed $value): ?float {
     return (is_numeric($value) && $value !== '') ? (float) $value : null;
@@ -47,7 +44,7 @@ try {
     $pdo = db();
 
     // 港口清單
-    $stmt = $pdo->prepare('SELECT id, port_code, port_name, lat, lng FROM ports ORDER BY id ASC');
+    $stmt = $pdo->prepare('SELECT id, port_code, port_name, lat, lng FROM ports ORDER BY sort_order ASC, id ASC');
     $stmt->execute();
     $portRows = $stmt->fetchAll();
 
@@ -76,9 +73,17 @@ try {
         $incidentCountStmt->execute([':port_id' => $portId]);
         $activeIncidents = (int) ($incidentCountStmt->fetchColumn() ?: 0);
 
+        $portCode = (string) $portRow['port_code'];
+        $viewKey = strtolower($portCode);
+        $viewLat = $lat ?? 22.6163;
+        $viewLng = $lng ?? 120.2665;
+        $views[$viewKey] = ['lat' => $viewLat, 'lng' => $viewLng, 'zoom' => 12];
+        $portCodes[$viewKey] = $portCode;
+
         $portsData[] = [
             'id' => $portId,
-            'port_code' => (string) $portRow['port_code'],
+            'view_key' => $viewKey,
+            'port_code' => $portCode,
             'port_name' => (string) $portRow['port_name'],
             'lat' => $lat,
             'lng' => $lng,
@@ -98,9 +103,6 @@ try {
             'active_incidents' => $activeIncidents,
         ];
 
-        if ($portRow['port_code'] === 'TWKEL' && $lat !== null && $lng !== null) {
-            $views['kel'] = ['lat' => $lat, 'lng' => $lng, 'zoom' => 12];
-        }
     }
 
     // 航行區域 GeoJSON（既有 3 筆示範多邊形，保留不動）
@@ -136,14 +138,12 @@ try {
         ];
     }
 
-    // 真實海域圖資統計（階段 7C-1 新增表；表尚未建立時不影響既有地圖）
+    // 真實海域圖資統計（階段 7C-1／8C-2；動態 per-port 統計）
     try {
         $stmt = $pdo->prepare(
             "SELECT COUNT(*) AS total_rows,
                     COALESCE(SUM(CASE WHEN end_date IS NULL OR end_date >= NOW() THEN 1 ELSE 0 END), 0) AS active_rows,
                     COALESCE(SUM(CASE WHEN geojson IS NOT NULL AND geometry_type IS NOT NULL THEN 1 ELSE 0 END), 0) AS valid_geom_rows,
-                    COALESCE(SUM(CASE WHEN near_port = 'TWKHH' THEN 1 ELSE 0 END), 0) AS twkhh_rows,
-                    COALESCE(SUM(CASE WHEN near_port = 'TWKEL' THEN 1 ELSE 0 END), 0) AS twkel_rows,
                     COALESCE(SUM(CASE WHEN near_port = 'OTHER' THEN 1 ELSE 0 END), 0) AS other_rows,
                     MAX(synced_at) AS last_synced_at
                FROM navigation_notices"
@@ -155,17 +155,26 @@ try {
                 'total' => (int) $row['total_rows'],
                 'active' => (int) $row['active_rows'],
                 'valid_geometry' => (int) $row['valid_geom_rows'],
-                'twkhh' => (int) $row['twkhh_rows'],
-                'twkel' => (int) $row['twkel_rows'],
+                'by_port' => [],
                 'other' => (int) $row['other_rows'],
                 'last_synced_at' => $row['last_synced_at'] !== null ? (string) $row['last_synced_at'] : null,
             ];
         }
+        $stmt = $pdo->prepare(
+            'SELECT near_port, COUNT(*) AS cnt
+               FROM navigation_notices
+              GROUP BY near_port'
+        );
+        $stmt->execute();
+        foreach ($stmt->fetchAll() as $row) {
+            $np = (string) $row['near_port'];
+            if ($np !== 'OTHER' && $np !== '') {
+                $gisStats['notices']['by_port'][$np] = (int) $row['cnt'];
+            }
+        }
 
         $stmt = $pdo->prepare(
             "SELECT COUNT(*) AS total_rows,
-                    COALESCE(SUM(CASE WHEN near_port = 'TWKHH' THEN 1 ELSE 0 END), 0) AS twkhh_rows,
-                    COALESCE(SUM(CASE WHEN near_port = 'TWKEL' THEN 1 ELSE 0 END), 0) AS twkel_rows,
                     COALESCE(SUM(CASE WHEN near_port = 'OTHER' THEN 1 ELSE 0 END), 0) AS other_rows,
                     MAX(synced_at) AS last_synced_at
                FROM artificial_reefs"
@@ -175,11 +184,22 @@ try {
         if (is_array($row)) {
             $gisStats['reefs'] = [
                 'total' => (int) $row['total_rows'],
-                'twkhh' => (int) $row['twkhh_rows'],
-                'twkel' => (int) $row['twkel_rows'],
+                'by_port' => [],
                 'other' => (int) $row['other_rows'],
                 'last_synced_at' => $row['last_synced_at'] !== null ? (string) $row['last_synced_at'] : null,
             ];
+        }
+        $stmt = $pdo->prepare(
+            'SELECT near_port, COUNT(*) AS cnt
+               FROM artificial_reefs
+              GROUP BY near_port'
+        );
+        $stmt->execute();
+        foreach ($stmt->fetchAll() as $row) {
+            $np = (string) $row['near_port'];
+            if ($np !== 'OTHER' && $np !== '') {
+                $gisStats['reefs']['by_port'][$np] = (int) $row['cnt'];
+            }
         }
     } catch (Throwable $e) {
         $gisStatsError = $e->getMessage();
@@ -193,7 +213,8 @@ $mapPayload = [
     'zones' => $zonesData,
     'views' => $views,
     'apiBase' => BASE_URL . '/public/api_gis.php',
-    'portCodes' => ['khh' => 'TWKHH', 'kel' => 'TWKEL'],
+    'portCodes' => $portCodes,
+    'defaultViewKey' => (string) (array_key_first($views) ?? ''),
     'gisStats' => $gisStats,
 ];
 
@@ -228,13 +249,14 @@ require __DIR__ . '/../includes/header.php';
 
 <div class="card port-card mb-3">
   <div class="card-body d-flex flex-wrap justify-content-between align-items-center gap-3">
-    <div class="port-map-toolbar btn-group" role="group" aria-label="港區視野切換">
-      <button type="button" class="btn btn-sm btn-outline-primary active" data-map-view="khh">
-        <i class="bi bi-geo-alt me-1"></i>高雄港
-      </button>
-      <button type="button" class="btn btn-sm btn-outline-primary" data-map-view="kel">
-        <i class="bi bi-geo-alt me-1"></i>基隆港
-      </button>
+    <div class="port-map-toolbar btn-group flex-wrap" role="group" aria-label="港區視野切換（動態 9 港）">
+      <?php $firstViewKey = (string) (array_key_first($views) ?? ''); ?>
+      <?php foreach ($portsData as $portButton): ?>
+        <?php $btnKey = (string) $portButton['view_key']; ?>
+        <button type="button" class="btn btn-sm btn-outline-primary<?= $btnKey === $firstViewKey ? ' active' : '' ?>" data-map-view="<?= h($btnKey) ?>">
+          <i class="bi bi-geo-alt me-1"></i><?= h((string) $portButton['port_name']) ?>
+        </button>
+      <?php endforeach; ?>
     </div>
     <div class="d-flex flex-wrap align-items-center gap-3">
       <div class="form-check form-switch mb-0">
@@ -306,8 +328,14 @@ require __DIR__ . '/../includes/header.php';
         <div class="fw-semibold mb-1"><i class="bi bi-exclamation-triangle me-1" style="color:#c2410c"></i>航船布告／礙航警示（179037 官方真實）</div>
         <div>
           資料庫總計：<strong><?= h((string) $gisStats['notices']['total']) ?></strong> 筆
-          （有效 <strong><?= h((string) $gisStats['notices']['active']) ?></strong>、具 geometry <strong><?= h((string) $gisStats['notices']['valid_geometry']) ?></strong>；
-          TWKHH <?= h((string) $gisStats['notices']['twkhh']) ?>／TWKEL <?= h((string) $gisStats['notices']['twkel']) ?>／OTHER <?= h((string) $gisStats['notices']['other']) ?>）
+          （有效 <strong><?= h((string) $gisStats['notices']['active']) ?></strong>、具 geometry <strong><?= h((string) $gisStats['notices']['valid_geometry']) ?></strong>）
+        </div>
+        <div class="mt-1">
+          <?php foreach ($portsData as $statPort): ?>
+            <?php $sCode = (string) $statPort['port_code']; ?>
+            <span class="badge text-bg-light border text-dark me-1 mb-1"><?= h($sCode) ?> <?= h((string) ($gisStats['notices']['by_port'][$sCode] ?? 0)) ?></span>
+          <?php endforeach; ?>
+          <span class="badge text-bg-secondary me-1 mb-1">OTHER <?= h((string) $gisStats['notices']['other']) ?></span>
         </div>
         <div class="text-muted" id="noticesLastSync">最後同步：<?= h($gisStats['notices']['last_synced_at'] ?? '尚無資料') ?></div>
         <div class="mt-1" id="noticesLayerStatus">圖層載入中…</div>
@@ -316,7 +344,13 @@ require __DIR__ . '/../includes/header.php';
         <div class="fw-semibold mb-1"><i class="bi bi-water me-1" style="color:#0f766e"></i>人工魚礁禁漁區（49099 官方真實）</div>
         <div>
           資料庫總計：<strong><?= h((string) $gisStats['reefs']['total']) ?></strong> 筆
-          （TWKHH <?= h((string) $gisStats['reefs']['twkhh']) ?>／TWKEL <?= h((string) $gisStats['reefs']['twkel']) ?>／OTHER <?= h((string) $gisStats['reefs']['other']) ?>）
+        </div>
+        <div class="mt-1">
+          <?php foreach ($portsData as $statPort): ?>
+            <?php $sCode = (string) $statPort['port_code']; ?>
+            <span class="badge text-bg-light border text-dark me-1 mb-1"><?= h($sCode) ?> <?= h((string) ($gisStats['reefs']['by_port'][$sCode] ?? 0)) ?></span>
+          <?php endforeach; ?>
+          <span class="badge text-bg-secondary me-1 mb-1">OTHER <?= h((string) $gisStats['reefs']['other']) ?></span>
         </div>
         <div class="text-muted" id="reefsLastSync">最後同步：<?= h($gisStats['reefs']['last_synced_at'] ?? '尚無資料') ?></div>
         <div class="mt-1" id="reefsLayerStatus">圖層載入中…</div>
@@ -458,9 +492,11 @@ document.addEventListener('DOMContentLoaded', function () {
   }
 
   var views = payload.views || {};
-  var portCodes = payload.portCodes || { khh: 'TWKHH', kel: 'TWKEL' };
+  var portCodes = payload.portCodes || {};
   var apiBase = payload.apiBase || '/port-db-system/public/api_gis.php';
-  var defaultView = views.khh || { lat: 22.575, lng: 120.170, zoom: 12 };
+  var viewKeys = Object.keys(views);
+  var defaultKey = payload.defaultViewKey || viewKeys[0] || '';
+  var defaultView = views[defaultKey] || { lat: 22.6163, lng: 120.2665, zoom: 12 };
   var map = window.L.map(mapEl, { scrollWheelZoom: true }).setView([defaultView.lat, defaultView.lng], defaultView.zoom);
 
   window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -571,8 +607,8 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   }
 
-  var currentViewKey = 'khh';
-  var currentPortCode = portCodes.khh || 'TWKHH';
+  var currentViewKey = defaultKey;
+  var currentPortCode = portCodes[defaultKey] || '';
   var noticeActive = 1;
   var gisScope = 'nearby';
   var noticesReq = 0;
@@ -753,7 +789,7 @@ document.addEventListener('DOMContentLoaded', function () {
         return;
       }
       currentViewKey = key;
-      currentPortCode = portCodes[key] || (key === 'kel' ? 'TWKEL' : 'TWKHH');
+      currentPortCode = portCodes[key] || '';
       map.setView([view.lat, view.lng], view.zoom, { animate: true });
       viewButtons.forEach(function (btn) {
         btn.classList.toggle('active', btn === button);

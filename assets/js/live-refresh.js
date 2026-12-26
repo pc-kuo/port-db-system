@@ -461,6 +461,71 @@
     return responsive;
   }
 
+  function categoryLabel(code) {
+    return String(code || '') === 'DOMESTIC' ? '國內商港' : '國際商港';
+  }
+
+  function renderPortsSummary(list) {
+    var tbody = document.querySelector('[data-live-ports-summary]');
+    if (!tbody || !Array.isArray(list) || list.length === 0) {
+      return;
+    }
+    var base = endpoint.replace(/\/public\/api_live\.php(?:[?#].*)?$/, '');
+    clearNode(tbody);
+
+    list.forEach(function (p) {
+      if (!p || !p.port_code) {
+        return;
+      }
+      var tr = document.createElement('tr');
+      tr.setAttribute('data-live-port-row', String(p.port_code));
+
+      var tdPort = el('td', 'text-nowrap');
+      var link = el('a', 'fw-semibold text-decoration-none', p.port_name || p.port_code);
+      link.href = base + '/public/index.php?port=' + encodeURIComponent(String(p.port_code));
+      tdPort.appendChild(link);
+      tdPort.appendChild(el('div', 'small text-muted', p.port_code));
+      tr.appendChild(tdPort);
+
+      tr.appendChild(el('td', 'text-nowrap', categoryLabel(p.port_category)));
+      tr.appendChild(el('td', 'text-end', fmtNumber(p.recent_7d_movements)));
+      tr.appendChild(el('td', 'text-end', fmtNumber(p.active_notices)));
+      tr.appendChild(el('td', 'text-end', fmtNumber(p.berths_total)));
+
+      var tdMonthly = el('td', 'text-nowrap');
+      if (p.has_monthly_stats && Number(p.monthly_stats_rows || 0) > 0) {
+        tdMonthly.textContent = fmtNumber(p.monthly_stats_rows) + ' 筆（至 ' + (p.monthly_stats_latest || '—') + '）';
+      } else {
+        tdMonthly.appendChild(el('span', 'text-muted', '無月報資料'));
+      }
+      tr.appendChild(tdMonthly);
+
+      var marine = p.marine || {};
+      var buoy = marine.BUOY || null;
+      var tide = marine.TIDE || null;
+      var buoyText = buoy && !buoy.all_missing ? marineValue(buoy.wave_height_m, 2, ' m') : '—';
+      if (buoy && buoy.all_missing) {
+        buoyText += '（缺測）';
+      }
+      var tideText = tide && !tide.all_missing ? marineValue(tide.tide_height_m, 2, ' m') : '—';
+      if (tide && tide.all_missing) {
+        tideText += '（缺測）';
+      }
+      tr.appendChild(el('td', 'text-end', buoyText));
+      tr.appendChild(el('td', 'text-end', tideText));
+      tr.appendChild(el('td', 'text-end', marineValue(p.max_wave_48h, 2, ' m')));
+
+      var tdStatus = el('td', 'text-nowrap');
+      tdStatus.appendChild(badge(
+        p.weather_badge_class || 'text-bg-secondary',
+        p.weather_status_label || '無資料'
+      ));
+      tr.appendChild(tdStatus);
+
+      tbody.appendChild(tr);
+    });
+  }
+
   function renderMarine(marine) {
     var host = document.querySelector('[data-live-marine]');
     if (!host || !marine || marine.ok !== true || !Array.isArray(marine.ports) || marine.ports.length === 0) {
@@ -538,6 +603,7 @@
     updateKpis(data.kpis);
 
     if (mode === 'dashboard') {
+      renderPortsSummary(data.ports_summary);
       renderIndexMovements(data.latest_movements);
       renderMarine(data.marine);
       var pageTime = document.querySelector('[data-live-page-time]');

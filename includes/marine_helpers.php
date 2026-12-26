@@ -2,25 +2,54 @@
 declare(strict_types=1);
 
 /**
- * 階段 7C-2：中央氣象署即時海況／潮位實測與 Open-Meteo 預報對照共用函式。
- * 僅供前台 public/index.php 與 public/analytics.php 使用；所有輸出由頁面以 h() 轉義。
+ * 階段 7C-2／8C-2：中央氣象署即時海況／潮位實測與 Open-Meteo 預報對照共用函式。
+ * 供前台 public/index.php、public/analytics.php 與 public/api_live.php 使用；
+ * 所有輸出由頁面以 h() 轉義，動態港口一律以 ports 資料表／port_registry 為準。
  */
 
 /**
- * 載入高雄港（TWKHH）與基隆港（TWKEL）的代表測站實測（marine_observations 最新有效值）
+ * 載入全部港口（或指定港口）的代表測站實測（marine_observations 最新有效值）
  * 及同時段 Open-Meteo 預報（weather_forecasts 最接近觀測時間之預報）。
+ *
+ * 階段 8C-2 起改為動態讀取 ports（目前 9 港、18 站），不再硬寫雙港；
+ * 指定 $portCode 時僅回傳該港（呼叫端須先以 includes/port_registry.php 驗證白名單）。
  *
  * 若某測站最新 obs_time 的觀測值全部為 NULL（缺測），改取最近一筆至少有一項有效值的觀測，
  * 並以 latest_obs_time 保留原始最新時段以便頁面誠實標示「最新時段缺測」。
  *
  * @return array<string, array<string, mixed>>|null 查詢失敗回傳 null
  */
-function marine_comparison_data(PDO $pdo): ?array
+function marine_comparison_data(PDO $pdo, ?string $portCode = null): ?array
 {
     try {
-        $portRows = $pdo->query(
-            "SELECT id, port_code, port_name FROM ports WHERE port_code IN ('TWKHH', 'TWKEL')"
-        )->fetchAll();
+        $filterPortCode = null;
+        if ($portCode !== null) {
+            $normalized = strtoupper(trim($portCode));
+            if ($normalized !== '' && $normalized !== 'ALL') {
+                $filterPortCode = $normalized;
+            }
+        }
+
+        if ($filterPortCode !== null) {
+            $portStmt = $pdo->prepare(
+                'SELECT id, port_code, port_name
+                   FROM ports
+                  WHERE port_code = :port_code
+                  ORDER BY sort_order ASC
+                  LIMIT 1'
+            );
+            $portStmt->bindValue(':port_code', $filterPortCode, PDO::PARAM_STR);
+            $portStmt->execute();
+            $portRows = $portStmt->fetchAll();
+        } else {
+            $portStmt = $pdo->prepare(
+                'SELECT id, port_code, port_name
+                   FROM ports
+                  ORDER BY sort_order ASC, port_code ASC'
+            );
+            $portStmt->execute();
+            $portRows = $portStmt->fetchAll();
+        }
 
         $latestStmt = $pdo->prepare(
             'SELECT id, port_id, dataset_id, station_id, station_name, obs_type, obs_time,
@@ -57,7 +86,7 @@ function marine_comparison_data(PDO $pdo): ?array
         $result = [];
         foreach ($portRows as $port) {
             $code = (string) $port['port_code'];
-            if ($code !== 'TWKHH' && $code !== 'TWKEL') {
+            if ($filterPortCode !== null && $code !== $filterPortCode) {
                 continue;
             }
             $portId = (int) $port['id'];

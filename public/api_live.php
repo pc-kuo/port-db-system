@@ -2,15 +2,17 @@
 declare(strict_types=1);
 
 /**
- * 階段 7C-3：前台免 F5 即時資料端點（唯讀）。
+ * 階段 7C-3／8C-2：前台免 F5 即時資料端點（唯讀）。
  *
- * GET public/api_live.php?port=ALL|TWKHH|TWKEL&limit=10..50
+ * GET public/api_live.php?port=ALL|{9 港代碼}&limit=10..50
  *
  * - 僅接受白名單查詢參數；非法參數回傳 HTTP 400 JSON。
+ * - 階段 8C-2：port 白名單由 includes/port_registry.php 動態讀取 ports（ALL＋9 港）。
  * - 全部透過 PDO Prepared Statements 查詢公開非敏感資料。
  * - kpis 的既有首頁核心數字（movement_total／on_time_cnt／evaluated_cnt／
  *   on_time_rate／max_wave_48h／active_incidents）與 public/index.php 計算口徑一致。
- * - marine 呼叫 includes/marine_helpers.php 共用查詢，缺測以 null 表示，不輸出 -99。
+ * - marine 呼叫 includes/marine_helpers.php 共用查詢（動態 9 港 18 站），缺測以 null 表示，不輸出 -99。
+ * - ports_summary 提供 9 港分類、近期動態數、有效礙航布告、碼頭數、月報覆蓋與代表測站海象摘要。
  * - last_sync 僅輸出公開來源標籤與最近成功時間，排除 TEST_FAILURE:*，不輸出錯誤訊息或 URL。
  * - 發生例外僅寫入伺服器端 error_log，回應泛用 500 JSON，不暴露 SQL／堆疊細節。
  */
@@ -20,6 +22,7 @@ date_default_timezone_set('Asia/Taipei');
 
 require_once __DIR__ . '/../config/config.php';
 require_once __DIR__ . '/../includes/db.php';
+require_once __DIR__ . '/../includes/port_registry.php';
 require_once __DIR__ . '/../includes/marine_helpers.php';
 
 header('Content-Type: application/json; charset=utf-8');
@@ -140,11 +143,11 @@ foreach (array_keys($_GET) as $queryKey) {
 $port = 'ALL';
 if (array_key_exists('port', $_GET)) {
     if (!is_string($_GET['port'])) {
-        api_live_error(400, '非法的 port 參數；合法值：ALL、TWKHH、TWKEL。');
+        api_live_error(400, '非法的 port 參數；合法值：ALL 或系統登錄之港口代碼。');
     }
     $portRaw = strtoupper(trim($_GET['port']));
-    if (!in_array($portRaw, ['ALL', 'TWKHH', 'TWKEL'], true)) {
-        api_live_error(400, '不支援的 port 參數；合法值：ALL、TWKHH、TWKEL。');
+    if ($portRaw === '') {
+        api_live_error(400, '非法的 port 參數；合法值：ALL 或系統登錄之港口代碼。');
     }
     $port = $portRaw;
 }
@@ -188,12 +191,18 @@ $delayLevelLabels = [
 try {
     $pdo = db();
 
-    $portStmt = $pdo->prepare(
-        "SELECT id, port_code, port_name FROM ports WHERE port_code IN ('TWKHH', 'TWKEL')"
-    );
-    $portStmt->execute();
+    // 動態港口白名單（ALL＋ports 表全部港口代碼，目前 9 港）
+    $validPortCodes = get_valid_port_codes($pdo);
+    if ($port !== 'ALL' && !in_array($port, $validPortCodes, true)) {
+        api_live_error(
+            400,
+            '不支援的 port 參數；合法值：ALL、' . implode('、', $validPortCodes) . '。'
+        );
+    }
+
+    $allPorts = get_all_ports($pdo);
     $activePorts = [];
-    foreach ($portStmt->fetchAll() as $portRow) {
+    foreach ($allPorts as $portRow) {
         $activePorts[(string) $portRow['port_code']] = $portRow;
     }
 
@@ -278,7 +287,7 @@ try {
         "SELECT COUNT(*)
            FROM navigation_notices
           WHERE (end_date IS NULL OR end_date >= NOW())
-            AND near_port IN ('TWKHH', 'TWKEL')
+            AND near_port IN (SELECT port_code FROM ports)
             AND (:filter_enabled = 0 OR near_port = :port_code)",
         [
             ':filter_enabled' => $filterEnabled,
@@ -323,11 +332,9 @@ try {
         'ok' => $comparison !== null,
         'ports' => [],
     ];
+    $marineByCode = [];
     if ($comparison !== null) {
         foreach ($comparison as $portCode => $entry) {
-            if ($port !== 'ALL' && $portCode !== $port) {
-                continue;
-            }
             $stations = [];
             foreach (['BUOY', 'TIDE'] as $obsType) {
                 $station = $entry['stations'][$obsType] ?? null;
@@ -379,12 +386,206 @@ try {
                     ],
                 ];
             }
-            $marine['ports'][] = [
+            $portMarine = [
                 'port_code' => (string) $portCode,
                 'port_name' => (string) ($entry['port_name'] ?? ''),
                 'stations' => $stations,
             ];
+            $marineByCode[(string) $portCode] = $portMarine;
+            if ($port === 'ALL' || $portCode === $port) {
+                $marine['ports'][] = $portMarine;
+            }
         }
+    }
+
+    // --- 9 港摘要（供首頁「9 港營運與海象總覽」與 JS 安全更新使用） ---
+    $movementAgg = [];
+    $aggStmt = $pdo->prepare(
+        "SELECT port_id,
+                SUM(CASE WHEN COALESCE(actual_time, scheduled_time) >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)
+                          AND COALESCE(actual_time, scheduled_time) < DATE_ADD(CURDATE(), INTERVAL 1 DAY)
+                         THEN 1 ELSE 0 END) AS recent_7d,
+                SUM(CASE WHEN COALESCE(actual_time, scheduled_time) >= CURDATE()
+                          AND COALESCE(actual_time, scheduled_time) < DATE_ADD(CURDATE(), INTERVAL 1 DAY)
+                         THEN 1 ELSE 0 END) AS today_cnt
+           FROM vessel_movements
+          GROUP BY port_id"
+    );
+    $aggStmt->execute();
+    foreach ($aggStmt->fetchAll() as $row) {
+        $movementAgg[(int) $row['port_id']] = [
+            'recent_7d' => (int) ($row['recent_7d'] ?? 0),
+            'today' => (int) ($row['today_cnt'] ?? 0),
+        ];
+    }
+
+    $noticeAgg = [];
+    $aggStmt = $pdo->prepare(
+        "SELECT near_port, COUNT(*) AS cnt
+           FROM navigation_notices
+          WHERE (end_date IS NULL OR end_date >= NOW())
+            AND near_port IN (SELECT port_code FROM ports)
+          GROUP BY near_port"
+    );
+    $aggStmt->execute();
+    foreach ($aggStmt->fetchAll() as $row) {
+        $noticeAgg[(string) $row['near_port']] = (int) ($row['cnt'] ?? 0);
+    }
+
+    $incidentAgg = [];
+    $aggStmt = $pdo->prepare(
+        "SELECT port_id, COUNT(*) AS cnt
+           FROM incidents
+          WHERE status IN ('OPEN', 'IN_PROGRESS')
+          GROUP BY port_id"
+    );
+    $aggStmt->execute();
+    foreach ($aggStmt->fetchAll() as $row) {
+        $incidentAgg[(int) $row['port_id']] = (int) ($row['cnt'] ?? 0);
+    }
+
+    $berthAgg = [];
+    $aggStmt = $pdo->prepare('SELECT port_id, COUNT(*) AS cnt FROM berths GROUP BY port_id');
+    $aggStmt->execute();
+    foreach ($aggStmt->fetchAll() as $row) {
+        $berthAgg[(int) $row['port_id']] = (int) ($row['cnt'] ?? 0);
+    }
+
+    $monthlyAgg = [];
+    $aggStmt = $pdo->prepare(
+        "SELECT port_id, COUNT(*) AS cnt,
+                MAX(CONCAT(stat_year, '-', LPAD(stat_month, 2, '0'))) AS latest_ym
+           FROM port_monthly_stats
+          GROUP BY port_id"
+    );
+    $aggStmt->execute();
+    foreach ($aggStmt->fetchAll() as $row) {
+        $monthlyAgg[(int) $row['port_id']] = [
+            'cnt' => (int) ($row['cnt'] ?? 0),
+            'latest' => $row['latest_ym'] !== null ? (string) $row['latest_ym'] : null,
+        ];
+    }
+
+    $ruleThresholds = [
+        'OPERATIONAL' => null,
+        'NON_OPERATIONAL' => null,
+    ];
+    $ruleStmt = $pdo->prepare(
+        'SELECT berth_category, max_wave_height_m FROM alert_rules WHERE is_active = 1'
+    );
+    $ruleStmt->execute();
+    foreach ($ruleStmt->fetchAll() as $rule) {
+        $category = (string) $rule['berth_category'];
+        if ($category !== 'OPERATIONAL' && $category !== 'NON_OPERATIONAL') {
+            continue;
+        }
+        $threshold = (float) $rule['max_wave_height_m'];
+        if ($ruleThresholds[$category] === null || $threshold < $ruleThresholds[$category]) {
+            $ruleThresholds[$category] = $threshold;
+        }
+    }
+    $latestWeatherStmt = $pdo->prepare(
+        'SELECT forecast_time, wave_height_m
+           FROM weather_forecasts
+          WHERE port_id = :port_id
+          ORDER BY ABS(TIMESTAMPDIFF(SECOND, forecast_time, NOW())) ASC, forecast_time ASC
+          LIMIT 1'
+    );
+    $max48WeatherStmt = $pdo->prepare(
+        'SELECT MAX(wave_height_m)
+           FROM weather_forecasts
+          WHERE port_id = :port_id
+            AND forecast_time >= NOW()
+            AND forecast_time <= DATE_ADD(NOW(), INTERVAL 48 HOUR)'
+    );
+
+    $portsSummary = [];
+    foreach ($allPorts as $portRow) {
+        $code = (string) $portRow['port_code'];
+        $portId = (int) $portRow['id'];
+
+        $latestWeatherStmt->execute([':port_id' => $portId]);
+        $latestWeatherRow = $latestWeatherStmt->fetch();
+        $max48WeatherStmt->execute([':port_id' => $portId]);
+        $max48WaveRaw = $max48WeatherStmt->fetchColumn();
+        $max48Wave = is_numeric($max48WaveRaw) ? (float) $max48WaveRaw : null;
+        if ($max48Wave === null) {
+            $weatherStatusKey = 'nodata';
+            $weatherStatusLabel = '無資料';
+            $weatherBadgeClass = 'text-bg-secondary';
+        } elseif ($ruleThresholds['OPERATIONAL'] !== null && $max48Wave >= $ruleThresholds['OPERATIONAL']) {
+            $weatherStatusKey = 'danger';
+            $weatherStatusLabel = '警戒超標';
+            $weatherBadgeClass = 'text-bg-danger';
+        } elseif ($ruleThresholds['NON_OPERATIONAL'] !== null && $max48Wave >= $ruleThresholds['NON_OPERATIONAL']) {
+            $weatherStatusKey = 'caution';
+            $weatherStatusLabel = '注意非作業碼頭';
+            $weatherBadgeClass = 'text-bg-warning';
+        } elseif ($ruleThresholds['OPERATIONAL'] !== null || $ruleThresholds['NON_OPERATIONAL'] !== null) {
+            $weatherStatusKey = 'normal';
+            $weatherStatusLabel = '正常';
+            $weatherBadgeClass = 'text-bg-success';
+        } else {
+            $weatherStatusKey = 'norule';
+            $weatherStatusLabel = '尚未設定門檻';
+            $weatherBadgeClass = 'text-bg-secondary';
+        }
+        $marineSummary = ['BUOY' => null, 'TIDE' => null];
+        $entry = $marineByCode[$code] ?? null;
+        if ($entry !== null) {
+            foreach (['BUOY', 'TIDE'] as $obsType) {
+                $station = $entry['stations'][$obsType] ?? null;
+                if (!is_array($station)) {
+                    continue;
+                }
+                $observed = is_array($station['observed'] ?? null) ? $station['observed'] : [];
+                $forecast = is_array($station['forecast'] ?? null) ? $station['forecast'] : null;
+                $marineSummary[$obsType] = [
+                    'station_id' => $station['station_id'] ?? null,
+                    'station_name' => $station['station_name'] ?? null,
+                    'distance_km' => $station['distance_km'] ?? null,
+                    'obs_time' => $station['obs_time'] ?? null,
+                    'latest_obs_time' => $station['latest_obs_time'] ?? null,
+                    'latest_is_missing' => (bool) ($station['latest_is_missing'] ?? false),
+                    'all_missing' => (bool) ($station['all_missing'] ?? false),
+                    'wave_height_m' => $observed['wave_height_m'] ?? null,
+                    'wave_period_s' => $observed['wave_period_s'] ?? null,
+                    'tide_height_m' => $observed['tide_height_m'] ?? null,
+                    'sea_temp_c' => $observed['sea_temp_c'] ?? null,
+                    'forecast_time' => $forecast['forecast_time'] ?? null,
+                    'forecast_wave_height_m' => $forecast['wave_height_m'] ?? null,
+                ];
+            }
+        }
+
+        $portsSummary[] = [
+            'port_code' => $code,
+            'port_name' => (string) $portRow['port_name'],
+            'port_category' => (string) ($portRow['port_category'] ?? ''),
+            'has_monthly_stats' => (int) ($portRow['has_monthly_stats'] ?? 0) === 1,
+            'monthly_stats_rows' => (int) ($monthlyAgg[$portId]['cnt'] ?? 0),
+            'monthly_stats_latest' => $monthlyAgg[$portId]['latest'] ?? null,
+            'lat' => api_live_nullable_float($portRow['lat'] ?? null),
+            'lng' => api_live_nullable_float($portRow['lng'] ?? null),
+            'sort_order' => (int) ($portRow['sort_order'] ?? 0),
+            'latest_wave_height_m' => is_array($latestWeatherRow)
+                ? api_live_nullable_float($latestWeatherRow['wave_height_m'] ?? null)
+                : null,
+            'latest_forecast_time' => is_array($latestWeatherRow)
+                && ($latestWeatherRow['forecast_time'] ?? null) !== null
+                    ? (string) $latestWeatherRow['forecast_time']
+                    : null,
+            'max_wave_48h' => $max48Wave,
+            'weather_status_key' => $weatherStatusKey,
+            'weather_status_label' => $weatherStatusLabel,
+            'weather_badge_class' => $weatherBadgeClass,
+            'recent_7d_movements' => (int) ($movementAgg[$portId]['recent_7d'] ?? 0),
+            'today_movements' => (int) ($movementAgg[$portId]['today'] ?? 0),
+            'active_notices' => (int) ($noticeAgg[$code] ?? 0),
+            'active_incidents' => (int) ($incidentAgg[$portId] ?? 0),
+            'berths_total' => (int) ($berthAgg[$portId] ?? 0),
+            'marine' => $marineSummary,
+        ];
     }
 
     // --- 最新船舶動態（僅公開欄位） ---
@@ -469,6 +670,7 @@ try {
         'port' => $port,
         'limit' => $limit,
         'kpis' => $kpis,
+        'ports_summary' => $portsSummary,
         'marine' => $marine,
         'latest_movements' => $latestMovements,
         'last_sync' => $lastSync,

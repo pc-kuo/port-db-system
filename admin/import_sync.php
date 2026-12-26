@@ -6,6 +6,7 @@ require_once __DIR__ . '/../includes/helpers.php';
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/csrf.php';
 require_once __DIR__ . '/../includes/db.php';
+require_once __DIR__ . '/../includes/port_registry.php';
 require_once __DIR__ . '/../includes/admin_helpers.php';
 
 define('PORTDB_SYNC_INTERNAL', true);
@@ -439,7 +440,7 @@ $healthDefinitions = [
         'ok_detail' => '3 小時內成功',
         'source_names' => ['CWA_O-B0075-001'],
         'description' => '中央氣象署即時海況／潮位數值觀測（浪高、週期、海溫、潮位、風速）',
-        'note' => '僅寫入高雄／基隆港心 35 公里內最近代表測站（C4P01／COMC08／C4B01／OAC004）；缺測值清洗為 NULL',
+        'note' => '階段 8C-2 已擴充為 9 港 18 站代表測站（port_cwa_stations／O-B0076-001 35 公里內最近測站）；缺測值清洗為 NULL',
     ],
     [
         'key' => 'monthly_8365',
@@ -453,7 +454,7 @@ $healthDefinitions = [
         'overdue_detail' => '已超過 20 天未成功',
         'ok_detail' => '20 天內成功',
         'source_names' => ['AUTO_MONTHLY:8365', 'REAL_IMPORT:8365'],
-        'description' => '高雄／基隆港進港艘次與總噸位月報',
+        'description' => '7 港進港艘次與總噸位月報（2001-01～2026-10）',
         'note' => null,
     ],
     [
@@ -468,7 +469,7 @@ $healthDefinitions = [
         'overdue_detail' => '已超過 20 天未成功',
         'ok_detail' => '20 天內成功',
         'source_names' => ['AUTO_MONTHLY:8368', 'REAL_IMPORT:8368'],
-        'description' => '高雄／基隆港貨櫃 TEU 月報',
+        'description' => '7 港貨櫃 TEU 月報（2001-01～2026-10）',
         'note' => null,
     ],
     [
@@ -483,7 +484,7 @@ $healthDefinitions = [
         'overdue_detail' => '已超過 20 天未成功',
         'ok_detail' => '20 天內成功',
         'source_names' => ['AUTO_MONTHLY:8369', 'REAL_IMPORT:8369'],
-        'description' => '高雄／基隆港貨物吞吐量月報',
+        'description' => '7 港貨物吞吐量月報（8369 最新至 2026-08）',
         'note' => null,
     ],
     [
@@ -498,7 +499,7 @@ $healthDefinitions = [
         'overdue_detail' => '已超過 20 天未成功',
         'ok_detail' => '20 天內成功',
         'source_names' => ['AUTO_MONTHLY:8366', 'REAL_IMPORT:8366'],
-        'description' => '高雄／基隆港郵輪旅客人次月報（郵輪母港人次＋郵輪掛靠港人次）',
+        'description' => '7 港郵輪旅客人次月報（郵輪母港人次＋郵輪掛靠港人次）',
         'note' => null,
     ],
     [
@@ -591,6 +592,64 @@ $healthDefinitions = [
         'description' => '人工魚礁禁漁區（Polygon／Point）',
         'note' => '半徑浬產生 32 邊形 Polygon、四點型完整解析才產生 Polygon；其餘保守降級中心 Point',
     ],
+    // 階段 8C-2：新增 3 張彙總群組卡片（原 18 張保留不破壞，合計 21 張）
+    [
+        'key' => 'tpnet_7ports_t5',
+        'label' => '7 港 tpnet 進港預報（type=5）',
+        'tier' => 'fast',
+        'tier_label' => 'Fast（每 15 分鐘）',
+        'official_frequency' => '官方頻率：每 10 分',
+        'threshold_seconds' => 45 * 60,
+        'threshold_label' => '逾期閾值：超過 45 分鐘',
+        'overdue_label' => '待更新',
+        'overdue_detail' => '已超過 45 分鐘未成功',
+        'ok_detail' => '45 分鐘內成功',
+        'source_names' => [
+            'TWPORT_TPE_T5_LIVE', 'TWPORT_TXG_T5_LIVE', 'TWPORT_TXG_T5_LOCAL',
+            'TWPORT_HUN_T5_LIVE', 'TWPORT_SUO_T5_LIVE', 'TWPORT_APG_T5_LIVE',
+            'TWPORT_PUT_T5_LIVE', 'TWPORT_MZG_T5_LIVE',
+        ],
+        'description' => '7 港（臺北／臺中／花蓮／蘇澳／安平／布袋／澎湖）tpnet type=5 進港預報彙總',
+        'note' => '彙總群組卡：各港仍逐一寫入 sync_logs；TWPORT_TXG 另有本機 raw 來源',
+    ],
+    [
+        'key' => 'tpnet_7ports_t6',
+        'label' => '7 港 tpnet 進港實際（type=6）',
+        'tier' => 'fast',
+        'tier_label' => 'Fast（每 15 分鐘）',
+        'official_frequency' => '官方頻率：每 10 分',
+        'threshold_seconds' => 45 * 60,
+        'threshold_label' => '逾期閾值：超過 45 分鐘',
+        'overdue_label' => '待更新',
+        'overdue_detail' => '已超過 45 分鐘未成功',
+        'ok_detail' => '45 分鐘內成功',
+        'source_names' => [
+            'TWPORT_TPE_T6_LIVE', 'TWPORT_TXG_T6_LIVE', 'TWPORT_TXG_T6_LOCAL',
+            'TWPORT_HUN_T6_LIVE', 'TWPORT_SUO_T6_LIVE', 'TWPORT_APG_T6_LIVE',
+            'TWPORT_PUT_T6_LIVE', 'TWPORT_MZG_T6_LIVE',
+        ],
+        'description' => '7 港 tpnet type=6 進港實際／移泊彙總',
+        'note' => '彙總群組卡：部分港口（花蓮／蘇澳／安平）來源為空 placeholder（SUCCESS 0 筆）仍保留登錄',
+    ],
+    [
+        'key' => 'tpnet_7ports_t7',
+        'label' => '7 港 tpnet 出港實際（type=7）',
+        'tier' => 'fast',
+        'tier_label' => 'Fast（每 15 分鐘）',
+        'official_frequency' => '官方頻率：每 10 分',
+        'threshold_seconds' => 45 * 60,
+        'threshold_label' => '逾期閾值：超過 45 分鐘',
+        'overdue_label' => '待更新',
+        'overdue_detail' => '已超過 45 分鐘未成功',
+        'ok_detail' => '45 分鐘內成功',
+        'source_names' => [
+            'TWPORT_TPE_T7_LIVE', 'TWPORT_TXG_T7_LIVE', 'TWPORT_TXG_T7_LOCAL',
+            'TWPORT_HUN_T7_LIVE', 'TWPORT_SUO_T7_LIVE', 'TWPORT_APG_T7_LIVE',
+            'TWPORT_PUT_T7_LIVE', 'TWPORT_MZG_T7_LIVE',
+        ],
+        'description' => '7 港 tpnet type=7 出港實際彙總',
+        'note' => '彙總群組卡：蘇澳／安平 T7 為空 placeholder（SUCCESS 0 筆）仍保留登錄',
+    ],
 ];
 
 $syncLogs = [];
@@ -601,7 +660,28 @@ $weatherStats = null;
 $twportStats = null;
 $gisStats = null;
 $cwaStats = null;
+$allPorts = [];
+$portSourceMatrix = [];
+$sourceMatrixCategories = [
+    'MONTHLY_STATS' => '月營運統計',
+    'BERTHS' => '碼頭設施',
+    'GATE_VEHICLES' => '門哨車輛',
+    'TPNET_ARRIVAL_FORECAST' => 'TPNET T5 進港預報',
+    'TPNET_ARRIVAL_ACTUAL' => 'TPNET T6 進港實際',
+    'TPNET_DEPARTURE_ACTUAL' => 'TPNET T7 出港實際',
+    'TPNET_ANCHOR_SHIFT' => 'TPNET T4 移泊',
+    'CRUISE_FORECAST' => '郵輪預報',
+    'CRUISE_HISTORY' => '郵輪歷史',
+    'FERRY_FORECAST' => '渡輪預報',
+    'FERRY_HISTORY' => '渡輪歷史',
+];
+$sourceAvailabilityLabels = [
+    'AVAILABLE' => '可用',
+    'EMPTY_PLACEHOLDER' => '空 placeholder',
+    'UNAVAILABLE' => '無資料',
+];
 try {
+    $allPorts = get_all_ports($pdo);
     $stmt = $pdo->prepare(
         'SELECT id, source_name, status, records_processed, encoding_detected, error_message, started_at, finished_at
            FROM sync_logs
@@ -632,6 +712,7 @@ try {
 
     $stmt = $pdo->prepare(
         "SELECT COUNT(*) AS total_rows,
+                COALESCE(SUM(CASE WHEN data_source LIKE 'TWPORT_%' THEN 1 ELSE 0 END), 0) AS twport_rows,
                 SUM(CASE WHEN data_source = 'TWPORT_8157' THEN 1 ELSE 0 END) AS rows_8157,
                 SUM(CASE WHEN data_source = 'TWPORT_16826' THEN 1 ELSE 0 END) AS rows_16826,
                 SUM(CASE WHEN data_source = 'TWPORT_16826_IN' THEN 1 ELSE 0 END) AS rows_16826_in,
@@ -651,8 +732,7 @@ try {
         "SELECT COUNT(*) AS total_rows,
                 COALESCE(SUM(CASE WHEN end_date IS NULL OR end_date >= NOW() THEN 1 ELSE 0 END), 0) AS active_rows,
                 COALESCE(SUM(CASE WHEN geojson IS NOT NULL AND geometry_type IS NOT NULL THEN 1 ELSE 0 END), 0) AS valid_geom_rows,
-                COALESCE(SUM(CASE WHEN near_port = 'TWKHH' THEN 1 ELSE 0 END), 0) AS twkhh_rows,
-                COALESCE(SUM(CASE WHEN near_port = 'TWKEL' THEN 1 ELSE 0 END), 0) AS twkel_rows,
+                COALESCE(SUM(CASE WHEN near_port = 'OTHER' THEN 1 ELSE 0 END), 0) AS other_rows,
                 MAX(synced_at) AS last_synced_at
            FROM navigation_notices"
     );
@@ -663,29 +743,47 @@ try {
         "SELECT COUNT(*) AS total_rows,
                 COALESCE(SUM(CASE WHEN geometry_type = 'POLYGON' THEN 1 ELSE 0 END), 0) AS polygon_rows,
                 COALESCE(SUM(CASE WHEN geometry_type = 'POINT' THEN 1 ELSE 0 END), 0) AS point_rows,
-                COALESCE(SUM(CASE WHEN near_port = 'TWKHH' THEN 1 ELSE 0 END), 0) AS twkhh_rows,
-                COALESCE(SUM(CASE WHEN near_port = 'TWKEL' THEN 1 ELSE 0 END), 0) AS twkel_rows,
+                COALESCE(SUM(CASE WHEN near_port = 'OTHER' THEN 1 ELSE 0 END), 0) AS other_rows,
                 MAX(synced_at) AS last_synced_at
            FROM artificial_reefs"
     );
     $stmt->execute();
     $reefStats = $stmt->fetch() ?: [];
 
+    $noticeByPort = [];
+    $stmt = $pdo->prepare('SELECT near_port, COUNT(*) AS cnt FROM navigation_notices GROUP BY near_port');
+    $stmt->execute();
+    foreach ($stmt->fetchAll() as $r) {
+        $np = (string) $r['near_port'];
+        if ($np !== 'OTHER' && $np !== '') {
+            $noticeByPort[$np] = (int) $r['cnt'];
+        }
+    }
+    $reefByPort = [];
+    $stmt = $pdo->prepare('SELECT near_port, COUNT(*) AS cnt FROM artificial_reefs GROUP BY near_port');
+    $stmt->execute();
+    foreach ($stmt->fetchAll() as $r) {
+        $np = (string) $r['near_port'];
+        if ($np !== 'OTHER' && $np !== '') {
+            $reefByPort[$np] = (int) $r['cnt'];
+        }
+    }
+
     $gisStats = [
         'notices' => [
             'total' => (int) ($noticeStats['total_rows'] ?? 0),
             'active' => (int) ($noticeStats['active_rows'] ?? 0),
             'valid_geometry' => (int) ($noticeStats['valid_geom_rows'] ?? 0),
-            'twkhh' => (int) ($noticeStats['twkhh_rows'] ?? 0),
-            'twkel' => (int) ($noticeStats['twkel_rows'] ?? 0),
+            'other' => (int) ($noticeStats['other_rows'] ?? 0),
+            'by_port' => $noticeByPort,
             'last_synced_at' => ($noticeStats['last_synced_at'] ?? null) !== null ? (string) $noticeStats['last_synced_at'] : null,
         ],
         'reefs' => [
             'total' => (int) ($reefStats['total_rows'] ?? 0),
             'polygon' => (int) ($reefStats['polygon_rows'] ?? 0),
             'point' => (int) ($reefStats['point_rows'] ?? 0),
-            'twkhh' => (int) ($reefStats['twkhh_rows'] ?? 0),
-            'twkel' => (int) ($reefStats['twkel_rows'] ?? 0),
+            'other' => (int) ($reefStats['other_rows'] ?? 0),
+            'by_port' => $reefByPort,
             'last_synced_at' => ($reefStats['last_synced_at'] ?? null) !== null ? (string) $reefStats['last_synced_at'] : null,
         ],
     ];
@@ -702,6 +800,125 @@ try {
     );
     $stmt->execute();
     $cwaStats = $stmt->fetch() ?: null;
+
+    // 階段 8C-2：9 港 × 外部資料來源登錄矩陣（port_data_sources JOIN ports＋最新 sync_logs，排除 TEST_FAILURE:*）
+    $latestSyncByName = [];
+    $stmt = $pdo->prepare(
+        "SELECT source_name, MAX(COALESCE(finished_at, started_at)) AS last_at
+           FROM sync_logs
+          WHERE LEFT(source_name, 13) <> :test_prefix
+          GROUP BY source_name"
+    );
+    $stmt->execute([':test_prefix' => 'TEST_FAILURE:']);
+    foreach ($stmt->fetchAll() as $r) {
+        $latestSyncByName[(string) $r['source_name']] = (string) ($r['last_at'] ?? '');
+    }
+
+    $stmt = $pdo->prepare(
+        'SELECT s.id, s.port_id, p.port_code, p.port_name, p.sort_order, s.source_category,
+                s.dataset_code, s.availability, s.is_enabled, s.notes
+           FROM port_data_sources s
+           JOIN ports p ON p.id = s.port_id
+          ORDER BY p.sort_order ASC, s.source_category ASC, s.id ASC'
+    );
+    $stmt->execute();
+    $sourceRows = $stmt->fetchAll();
+
+    $tpnetKeysByPort = [
+        'TWTPE' => 'TPE', 'TWTXG' => 'TXG', 'TWHUN' => 'HUN', 'TWSUO' => 'SUO',
+        'TWAPG' => 'APG', 'TWBDA' => 'PUT', 'TWMZG' => 'MZG',
+    ];
+    $matrixByPort = [];
+    foreach ($allPorts as $portRow) {
+        $matrixByPort[(string) $portRow['port_code']] = [
+            'port_code' => (string) $portRow['port_code'],
+            'port_name' => (string) $portRow['port_name'],
+            'total' => 0,
+            'enabled' => 0,
+            'available' => 0,
+            'empty' => 0,
+            'unavailable' => 0,
+            'categories' => [],
+            'latest_sync_at' => null,
+            'latest_sync_source' => null,
+        ];
+    }
+    foreach ($sourceRows as $row) {
+        $code = (string) $row['port_code'];
+        if (!isset($matrixByPort[$code])) {
+            continue;
+        }
+        $cat = (string) $row['source_category'];
+        $avail = (string) $row['availability'];
+        $enabled = (int) $row['is_enabled'] === 1;
+        $matrixByPort[$code]['total']++;
+        if ($enabled) {
+            $matrixByPort[$code]['enabled']++;
+        }
+        if ($avail === 'AVAILABLE') {
+            $matrixByPort[$code]['available']++;
+        } elseif ($avail === 'EMPTY_PLACEHOLDER') {
+            $matrixByPort[$code]['empty']++;
+        } else {
+            $matrixByPort[$code]['unavailable']++;
+        }
+        $matrixByPort[$code]['categories'][$cat] = [
+            'availability' => $avail,
+            'is_enabled' => $enabled,
+            'dataset_code' => $row['dataset_code'] !== null ? (string) $row['dataset_code'] : null,
+            'notes' => $row['notes'] !== null ? (string) $row['notes'] : '',
+        ];
+
+        // 由 dataset_code 推導對應的 sync_logs 來源名稱，取最近一次非 TEST_FAILURE 紀錄
+        $datasetCode = $row['dataset_code'] !== null ? (string) $row['dataset_code'] : '';
+        $candidateNames = [];
+        if (preg_match('/^TPNET:type=(\d)$/', $datasetCode, $m) === 1) {
+            $typeNo = $m[1];
+            if ($code === 'TWKHH') {
+                if ($typeNo === '5') {
+                    $candidateNames[] = 'TWPORT_8157_LIVE';
+                    $candidateNames[] = 'TWPORT_8157_LOCAL';
+                } elseif ($typeNo === '6') {
+                    $candidateNames[] = 'TWPORT_16826_IN_LIVE';
+                } elseif ($typeNo === '7') {
+                    $candidateNames[] = 'TWPORT_16826_LIVE';
+                }
+            } elseif ($code === 'TWKEL') {
+                if ($typeNo === '5') {
+                    $candidateNames[] = 'TWPORT_17018_LIVE';
+                } elseif ($typeNo === '7') {
+                    $candidateNames[] = 'TWPORT_17017_LIVE';
+                }
+            } elseif (isset($tpnetKeysByPort[$code]) && in_array($typeNo, ['5', '6', '7'], true)) {
+                $tKey = $tpnetKeysByPort[$code];
+                $candidateNames[] = 'TWPORT_' . $tKey . '_T' . $typeNo . '_LIVE';
+                $candidateNames[] = 'TWPORT_' . $tKey . '_T' . $typeNo . '_LOCAL';
+            }
+        } elseif ($datasetCode !== '') {
+            foreach (preg_split('/[\/,]/', $datasetCode) ?: [] as $part) {
+                $part = trim($part);
+                if ($part === '') {
+                    continue;
+                }
+                $candidateNames[] = 'AUTO_MONTHLY:' . $part;
+                $candidateNames[] = 'REAL_IMPORT:' . $part;
+            }
+        }
+        foreach ($candidateNames as $cand) {
+            if (!isset($latestSyncByName[$cand])) {
+                continue;
+            }
+            $candAt = $latestSyncByName[$cand];
+            if ($candAt === '') {
+                continue;
+            }
+            if ($matrixByPort[$code]['latest_sync_at'] === null || $candAt > $matrixByPort[$code]['latest_sync_at']) {
+                $matrixByPort[$code]['latest_sync_at'] = $candAt;
+                $matrixByPort[$code]['latest_sync_source'] = $cand;
+            }
+        }
+    }
+    $portSourceMatrix = array_values($matrixByPort);
 } catch (Throwable $e) {
     admin_log_db_error($e, '同步紀錄查詢');
     $listError = '無法載入同步紀錄，請稍後再試。';
@@ -817,7 +1034,7 @@ require __DIR__ . '/../includes/header.php';
 
     <div class="card port-card mb-4">
       <div class="port-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
-        <span><i class="bi bi-heart-pulse me-1"></i>自動同步健康狀態總覽</span>
+        <span><i class="bi bi-heart-pulse me-1"></i>自動同步健康狀態總覽（共 <?= h((string) count($healthSources)) ?> 張；含 3 張 7 港 tpnet 彙總群組卡）</span>
         <span class="small fw-normal text-muted">依 sync_logs 最近一次 SUCCESS 計算；已排除 TEST_FAILURE:*</span>
       </div>
       <div class="card-body">
@@ -879,6 +1096,74 @@ require __DIR__ . '/../includes/header.php';
       </div>
     </div>
 
+    <!-- 階段 8C-2：9 港 × 外部資料來源登錄矩陣（唯讀） -->
+    <div class="card port-card mb-4">
+      <div class="port-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span><i class="bi bi-grid-3x3-gap me-1"></i>9 港 × 外部資料來源登錄矩陣（唯讀）</span>
+        <span class="small fw-normal text-muted">port_data_sources JOIN ports＋最新 sync_logs（已排除 TEST_FAILURE:*）；每格為「啟用狀態／可用性」</span>
+      </div>
+      <div class="card-body p-0">
+        <?php if ($portSourceMatrix === []): ?>
+          <div class="port-empty-state">
+            <i class="bi bi-inbox"></i>目前無法載入外部資料來源登錄矩陣
+          </div>
+        <?php else: ?>
+          <div class="table-responsive">
+            <table class="table table-hover port-table port-table-sm align-middle mb-0">
+              <thead>
+                <tr>
+                  <th scope="col">港口</th>
+                  <?php foreach ($sourceMatrixCategories as $catLabel): ?>
+                    <th scope="col" class="text-nowrap small"><?= h($catLabel) ?></th>
+                  <?php endforeach; ?>
+                  <th scope="col" class="text-nowrap">登錄合計（啟用／可用／空／無）</th>
+                  <th scope="col" class="text-nowrap">最近同步紀錄</th>
+                </tr>
+              </thead>
+              <tbody>
+                <?php foreach ($portSourceMatrix as $mx): ?>
+                  <tr>
+                    <td class="text-nowrap">
+                      <div class="fw-semibold"><?= h($mx['port_name']) ?></div>
+                      <div class="small text-muted"><?= h($mx['port_code']) ?></div>
+                    </td>
+                    <?php foreach ($sourceMatrixCategories as $catKey => $catLabel): ?>
+                      <?php $cell = $mx['categories'][$catKey] ?? null; ?>
+                      <td class="small text-nowrap">
+                        <?php if ($cell === null): ?>
+                          <span class="text-muted">—</span>
+                        <?php else: ?>
+                          <span class="badge <?= $cell['is_enabled'] ? 'text-bg-success' : 'text-bg-secondary' ?>"><?= h($cell['is_enabled'] ? '啟用' : '停用') ?></span>
+                          <span class="text-muted"><?= h($sourceAvailabilityLabels[$cell['availability']] ?? $cell['availability']) ?></span>
+                          <?php if ($cell['dataset_code'] !== null && $cell['dataset_code'] !== ''): ?>
+                            <div class="text-muted" style="font-size:0.72rem;"><?= h($cell['dataset_code']) ?></div>
+                          <?php endif; ?>
+                        <?php endif; ?>
+                      </td>
+                    <?php endforeach; ?>
+                    <td class="small text-nowrap">
+                      <?= h((string) $mx['total']) ?> 筆（啟用 <?= h((string) $mx['enabled']) ?>／可用 <?= h((string) $mx['available']) ?>／空 <?= h((string) $mx['empty']) ?>／無 <?= h((string) $mx['unavailable']) ?>）
+                    </td>
+                    <td class="small text-nowrap">
+                      <?php if ($mx['latest_sync_at'] !== null): ?>
+                        <?= h(admin_format_dt((string) $mx['latest_sync_at'])) ?>
+                        <div class="text-muted"><?= h((string) ($mx['latest_sync_source'] ?? '')) ?></div>
+                      <?php else: ?>
+                        <span class="text-muted">尚無對應成功紀錄</span>
+                      <?php endif; ?>
+                    </td>
+                  </tr>
+                <?php endforeach; ?>
+              </tbody>
+            </table>
+          </div>
+        <?php endif; ?>
+      </div>
+      <div class="card-body border-top small text-muted">
+        <i class="bi bi-info-circle me-1"></i>來源登錄矩陣為唯讀顯示，資料來自 <code>port_data_sources</code>（99 列＝9 港 × 11 類別）與 <code>sync_logs</code> 最近紀錄；布袋港（TWBDA）與澎湖港（TWMZG）月營運統計為 UNAVAILABLE，不臆造月報資料。
+      </div>
+    </div>
+
     <div class="row g-3 mb-4">
       <div class="col-12 col-xl-6">
         <div class="card port-card h-100">
@@ -886,7 +1171,7 @@ require __DIR__ . '/../includes/header.php';
           <div class="card-body">
             <p class="small text-muted mb-3">
               呼叫 <code>https://marine-api.open-meteo.com/v1/marine</code>，擷取每小時浪高、浪向、浪週期與海表溫（timezone=Asia/Taipei、forecast_days=3）。
-              為避免岸邊座標落在陸地網格，使用外海取樣點：TWKHH（22.58, 120.20）、TWKEL（25.18, 121.75）。
+              為避免岸邊座標落在陸地網格，依動態 9 港（<code>ports</code>）使用各港外海取樣點（目前 9 港）。
               連線逾時 15 秒、保留 SSL 憑證驗證；以 <code>ON DUPLICATE KEY UPDATE</code> 冪等寫入 <code>weather_forecasts</code>。
             </p>
             <?php if ($weatherStats !== null): ?>
@@ -949,22 +1234,23 @@ require __DIR__ . '/../includes/header.php';
     </div>
 
     <div class="card port-card mb-4">
-      <div class="port-card-header"><i class="bi bi-broadcast me-1"></i>港務動態 XML 同步（8157 / 16826 / 16826_in / 17017 / 17018）</div>
+      <div class="port-card-header"><i class="bi bi-broadcast me-1"></i>港務動態 XML 同步（既有 8157 / 16826 / 16826_in / 17017 / 17018＋7 港 tpnet T5／T6／T7）</div>
       <div class="card-body">
         <p class="small text-muted mb-3">
-          解析港務 OpenData 之 BIG5 XML：8157（高雄港進港預報次序）、16826（高雄港最近 24 小時實際出港）、16826_in（高雄港最近 24 小時實際進港／移泊，type=6）、17017（基隆港最近 24 小時實際出港）、17018（基隆港進港預報次序，type=6）。
+          解析港務 OpenData 之 BIG5 XML：既有 8157（高雄港進港預報次序）、16826（高雄港最近 24 小時實際出港）、16826_in（高雄港最近 24 小時實際進港／移泊，type=6）、17017（基隆港最近 24 小時實際出港）、17018（基隆港進港預報次序，type=6），以及階段 8C-1 擴充之 7 港（臺北／臺中／花蓮／蘇澳／安平／布袋／澎湖）tpnet type=5／6／7 來源（TWPORT_{TPE|TXG|HUN|SUO|APG|PUT|MZG}_T{5|6|7}_LIVE）。
           先將 BIG5 轉 UTF-8、阻擋 DOCTYPE／ENTITY（XXE 防護），再以封閉式 STATUS 對照表轉換動態，冪等 Upsert 至 <code>vessels</code> 與 <code>vessel_movements</code>。
-          單一來源失敗時不刪除也不覆蓋本地既有資料，並逐一來源寫入 <code>sync_logs</code>（TWPORT_8157_LIVE／LOCAL 等）。
+          單一來源失敗時不刪除也不覆蓋本地既有資料，並逐一來源寫入 <code>sync_logs</code>（TWPORT_8157_LIVE／LOCAL、TWPORT_TXG_T5_LIVE 等）。
         </p>
         <?php if ($twportStats !== null): ?>
           <div class="border rounded-3 px-3 py-2 mb-3 small">
             目前船舶 <strong><?= h((string) ($twportStats['total_vessels'] ?? 0)) ?></strong> 筆；
             船舶動態共 <strong><?= h((string) ($twportStats['total_rows'] ?? 0)) ?></strong> 筆，
-            其中 TWPORT_8157 <strong><?= h((string) ($twportStats['rows_8157'] ?? 0)) ?></strong>、
-            TWPORT_16826 <strong><?= h((string) ($twportStats['rows_16826'] ?? 0)) ?></strong>、
-            TWPORT_16826_IN <strong><?= h((string) ($twportStats['rows_16826_in'] ?? 0)) ?></strong>、
-            TWPORT_17017 <strong><?= h((string) ($twportStats['rows_17017'] ?? 0)) ?></strong>、
-            TWPORT_17018 <strong><?= h((string) ($twportStats['rows_17018'] ?? 0)) ?></strong>。
+            其中 TWPORT 系列來源共 <strong><?= h((string) ($twportStats['twport_rows'] ?? 0)) ?></strong> 筆
+            （既有雙港：8157 <strong><?= h((string) ($twportStats['rows_8157'] ?? 0)) ?></strong>、
+            16826 <strong><?= h((string) ($twportStats['rows_16826'] ?? 0)) ?></strong>、
+            16826_IN <strong><?= h((string) ($twportStats['rows_16826_in'] ?? 0)) ?></strong>、
+            17017 <strong><?= h((string) ($twportStats['rows_17017'] ?? 0)) ?></strong>、
+            17018 <strong><?= h((string) ($twportStats['rows_17018'] ?? 0)) ?></strong>；其餘為 7 港 tpnet T5／T6／T7）。
           </div>
         <?php endif; ?>
         <form method="post" action="<?= h(BASE_URL . '/admin/import_sync.php') ?>" data-once>
@@ -989,18 +1275,18 @@ require __DIR__ . '/../includes/header.php';
       <div class="port-card-header"><i class="bi bi-calendar2-data me-1"></i>一鍵線上同步月報與碼頭（8365 / 8368 / 8369 / 8366 / 43488 / 43479 / 100783 / 73218）</div>
       <div class="card-body">
         <p class="small text-muted mb-3">
-          由官方 OpenData 直連下載 8365 進出港船舶艘次／噸位、8368 貨櫃裝卸量 TEU、8369 貨物吞吐量、8366 郵輪旅客人次、43488 基隆港門哨進出車輛、43479 高雄港門哨進出車輛、100783 高雄港碼頭設施、73218 基隆港碼頭設施。
+          由官方 OpenData 直連下載既有 8365 進出港船舶艘次／噸位、8368 貨櫃裝卸量 TEU、8369 貨物吞吐量、8366 郵輪旅客人次、43488 基隆港門哨進出車輛、43479 高雄港門哨進出車輛、100783 高雄港碼頭設施、73218 基隆港碼頭設施，以及階段 8C-1 擴充之 6 個新來源（43480／43489／43490／157870 門哨車輛與 8133／67140 碼頭設施，共 7 港月報涵蓋）。
           下載至暫存檔並驗證 HTTP 200、非 HTML、編碼（UTF-8／BIG5）、必要欄位與資料列數後，才原子替換 <code>database/raw/</code> 並以單一交易冪等匯入；失敗不覆蓋既有 raw 與 DB，且逐來源寫入 <code>sync_logs</code>。
         </p>
         <form method="post" action="<?= h(BASE_URL . '/admin/import_sync.php') ?>" data-once>
           <?= csrf_field() ?>
           <input type="hidden" name="action" value="sync_monthly">
           <button type="submit" class="btn btn-port-primary">
-            <i class="bi bi-cloud-arrow-down me-1"></i>一鍵線上同步月報與碼頭（8365 / 8368 / 8369 / 8366 / 43488 / 43479 / 100783 / 73218）
+            <i class="bi bi-cloud-arrow-down me-1"></i>一鍵線上同步月報與碼頭（既有 8 來源＋新港 6 來源）
           </button>
         </form>
         <div class="port-data-note mt-2">
-          <i class="bi bi-info-circle me-1"></i>8366 郵輪旅客人次口徑為「郵輪母港人次＋郵輪掛靠港人次」（僅 TWKHH／TWKEL，2001～2011 維持 NULL）；43488／43479 為民國 114 年（2025）固定年度資源，新年度需確認官方資源 ID；73218 為基隆港碼頭設施（58 列，重複碼以類別後綴區隔，保留 KEL-01～KEL-06 示範碼頭）。113 年雙港門哨（<code>scripts/backfill_gate_113.php</code>）與 99641 船舶船籍（<code>scripts/backfill_vessels_99641.php</code>）為一次性手動回補 CLI，不在排程中執行。
+          <i class="bi bi-info-circle me-1"></i>8366 郵輪旅客人次口徑為「郵輪母港人次＋郵輪掛靠港人次」（7 港具月報，2001～2011 維持 NULL）；布袋港（TWBDA）與澎湖港（TWMZG）無月報資料（port_data_sources 登錄為 UNAVAILABLE，不臆造）；43488／43479 為民國 114 年（2025）固定年度資源，新年度需確認官方資源 ID；73218 為基隆港碼頭設施（58 列，重複碼以類別後綴區隔，保留 KEL-01～KEL-06 示範碼頭）。113 年雙港門哨（<code>scripts/backfill_gate_113.php</code>）與 99641 船舶船籍（<code>scripts/backfill_vessels_99641.php</code>）為一次性手動回補 CLI，不在排程中執行。
         </div>
       </div>
     </div>
@@ -1016,11 +1302,11 @@ require __DIR__ . '/../includes/header.php';
           <div class="border rounded-3 px-3 py-2 mb-3 small">
             航船布告 <strong><?= h((string) $gisStats['notices']['total']) ?></strong> 筆
             （有效 <strong><?= h((string) $gisStats['notices']['active']) ?></strong>、具 geometry <strong><?= h((string) $gisStats['notices']['valid_geometry']) ?></strong>；
-            TWKHH <?= h((string) $gisStats['notices']['twkhh']) ?>／TWKEL <?= h((string) $gisStats['notices']['twkel']) ?>；
+            <?php foreach ($allPorts as $gp): ?><?php $gpc = (string) $gp['port_code']; ?><?= h($gpc) ?> <?= h((string) ($gisStats['notices']['by_port'][$gpc] ?? 0)) ?>／<?php endforeach; ?>OTHER <?= h((string) $gisStats['notices']['other']) ?>；
             最後同步 <?= h($gisStats['notices']['last_synced_at'] ?? '尚無資料') ?>）；
             人工魚礁 <strong><?= h((string) $gisStats['reefs']['total']) ?></strong> 筆
             （Polygon <strong><?= h((string) $gisStats['reefs']['polygon']) ?></strong>／Point <strong><?= h((string) $gisStats['reefs']['point']) ?></strong>；
-            TWKHH <?= h((string) $gisStats['reefs']['twkhh']) ?>／TWKEL <?= h((string) $gisStats['reefs']['twkel']) ?>；
+            <?php foreach ($allPorts as $gp): ?><?php $gpc = (string) $gp['port_code']; ?><?= h($gpc) ?> <?= h((string) ($gisStats['reefs']['by_port'][$gpc] ?? 0)) ?>／<?php endforeach; ?>OTHER <?= h((string) $gisStats['reefs']['other']) ?>；
             最後同步 <?= h($gisStats['reefs']['last_synced_at'] ?? '尚無資料') ?>）。
           </div>
         <?php endif; ?>
@@ -1032,7 +1318,7 @@ require __DIR__ . '/../includes/header.php';
           </button>
         </form>
         <div class="port-data-note mt-2">
-          <i class="bi bi-info-circle me-1"></i>179037 由 Daily 排程（每日 04:15）同步，49099 由 Annual 排程 Step 2（每季 1 日 04:00）同步；地圖頁透過 <code>public/api_gis.php</code> 動態載入圖層，不將全部筆數直接內嵌 HTML。中央氣象署即時海況／潮位已於階段 7C-2 併入 Hourly 排程（每小時 :07）；<code>api_live.php</code> 自動刷新留待 7C-3。
+          <i class="bi bi-info-circle me-1"></i>179037 由 Daily 排程（每日 04:15）同步，49099 由 Annual 排程 Step 2（每季 1 日 04:00）同步；地圖頁透過 <code>public/api_gis.php</code>（階段 8C-2 已支援 ALL＋9 港白名單）動態載入圖層，不將全部筆數直接內嵌 HTML。中央氣象署即時海況／潮位已併入 Hourly 排程（每小時 :07，9 港 18 站）；<code>public/api_live.php</code> 已提供 9 港 <code>ports_summary</code> 與免 F5 自動刷新（每 60 秒）。
         </div>
       </div>
     </div>
@@ -1043,7 +1329,7 @@ require __DIR__ . '/../includes/header.php';
         <p class="small text-muted mb-3">
           以 <code>config/config.local.php</code> 的 <code>cwa_api_key</code> 作為 <code>Authorization</code> 標頭呼叫中央氣象署 OpenData API（不將授權碼放入 URL、不寫入日誌或錯誤訊息）。
           實測 O-B0076-001（<code>fileapi</code>，追蹤重導向僅允許 HTTPS）僅含 84 站測站中繼資料與狀態、無數值觀測；O-B0075-001（<code>rest/datastore</code>）提供 85 站逐時海況／潮位數值。
-          同步時以 O-B0076-001 座標挑選高雄港（TWKHH）與基隆港（TWKEL）港心 35 公里內最近代表浮標站與潮位站（COMC08 彌陀資料浮標、C4P01 高雄潮位站、OAC004 潮境浮標、C4B01 基隆潮位站），
+          同步時以 O-B0076-001 座標與 <code>port_cwa_stations</code> 動態挑選 9 港（18 站）港心 35 公里內最近代表浮標站與潮位站，
           清洗 <code>None</code>／<code>-</code>／<code>-99</code>／<code>-999</code> 等缺測值為 <code>NULL</code> 後，以 Prepared Statement 冪等 Upsert 至 <code>marine_observations</code>；失敗不覆蓋既有資料，逐來源寫入 <code>sync_logs</code>（<code>CWA_O-B0076-001</code>／<code>CWA_O-B0075-001</code>）。
         </p>
         <?php if (is_array($cwaStats)): ?>
@@ -1092,25 +1378,25 @@ require __DIR__ . '/../includes/header.php';
                 <tr>
                   <td><code>PortDbSystem_Sync_Fast</code></td>
                   <td>每 15 分鐘（:00／:15／:30／:45）</td>
-                  <td><code>scripts\run_sync_fast.bat</code>（8157／16826／16826_in）</td>
+                  <td><code>scripts\run_sync_fast.bat</code>（既有 8157／16826／16826_in）</td>
                   <td><code>logs\sync_fast.log</code>／<code>logs\sync_fast.lock</code></td>
                 </tr>
                 <tr>
                   <td><code>PortDbSystem_Sync_Hourly</code></td>
                   <td>每小時 :07</td>
-                  <td><code>scripts\run_sync_scheduled.bat</code>（Open-Meteo＋17017／17018＋中央氣象署即時海況／潮位 O-B0076-001／O-B0075-001）</td>
+                  <td><code>scripts\run_sync_scheduled.bat</code>（9 港 Open-Meteo＋既有 17017／17018＋7 港 tpnet T5／T6／T7＋9 港 18 站中央氣象署 O-B0076-001／O-B0075-001）</td>
                   <td><code>logs\sync_scheduled.log</code>／<code>logs\sync_scheduled.lock</code></td>
                 </tr>
                 <tr>
                   <td><code>PortDbSystem_Sync_Monthly</code></td>
                   <td>每月 1、15 日 03:30</td>
-                  <td><code>scripts\run_sync_monthly.bat</code>（8365／8368／8369／8366）</td>
+                  <td><code>scripts\run_sync_monthly.bat</code>（7 港月報 8365／8368／8369／8366）</td>
                   <td><code>logs\sync_monthly.log</code>／<code>logs\sync_monthly.lock</code></td>
                 </tr>
                 <tr>
                   <td><code>PortDbSystem_Sync_Annual</code></td>
                   <td>每年 1、4、7、10 月 1 日 04:00</td>
-                  <td><code>scripts\run_sync_annual.bat</code>（Step 1：43488／43479／100783／73218；Step 2：49099 人工魚礁禁漁區）</td>
+                  <td><code>scripts\run_sync_annual.bat</code>（Step 1：既有 43488／43479／100783／73218＋新港 43480／43489／43490／157870／8133／67140；Step 2：49099 人工魚礁禁漁區）</td>
                   <td><code>logs\sync_annual.log</code>／<code>logs\sync_annual.lock</code></td>
                 </tr>
                 <tr>

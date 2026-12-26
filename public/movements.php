@@ -59,6 +59,37 @@ $dataSourceOptions = [
     'TWPORT_17017' => 'TWPORT_17017（基隆港最近 24 小時出港）',
     'TWPORT_17018' => 'TWPORT_17018（基隆進港預報 17018）',
 ];
+// 階段 8C-2：7 港 tpnet type 5／6／7 來源（進港預報／進港實際／出港實際）
+$tpnetMultiPortLabels = [
+    'TWTPE' => '臺北港',
+    'TWTXG' => '臺中港',
+    'TWHUN' => '花蓮港',
+    'TWSUO' => '蘇澳港',
+    'TWAPG' => '安平港',
+    'TWBDA' => '布袋港',
+    'TWMZG' => '澎湖港（馬公）',
+];
+$tpnetMultiPortKeys = [
+    'TWTPE' => 'TPE',
+    'TWTXG' => 'TXG',
+    'TWHUN' => 'HUN',
+    'TWSUO' => 'SUO',
+    'TWAPG' => 'APG',
+    'TWBDA' => 'PUT',
+    'TWMZG' => 'MZG',
+];
+$tpnetTypeLabels = [
+    '5' => '進港預報',
+    '6' => '進港實際',
+    '7' => '出港實際',
+];
+foreach ($tpnetMultiPortLabels as $tpnetPortCode => $tpnetPortName) {
+    $tpnetKey = $tpnetMultiPortKeys[$tpnetPortCode];
+    foreach ($tpnetTypeLabels as $tpnetType => $tpnetTypeLabel) {
+        $tpnetSourceKey = 'TWPORT_' . $tpnetKey . '_T' . $tpnetType;
+        $dataSourceOptions[$tpnetSourceKey] = $tpnetSourceKey . '（' . $tpnetPortName . ' tpnet type=' . $tpnetType . ' ' . $tpnetTypeLabel . '）';
+    }
+}
 
 $perPage = 15;
 $pdo = null;
@@ -67,7 +98,7 @@ $ports = [];
 
 try {
     $pdo = db();
-    $stmt = $pdo->prepare('SELECT id, port_code, port_name FROM ports ORDER BY port_name ASC, id ASC');
+    $stmt = $pdo->prepare('SELECT id, port_code, port_name FROM ports ORDER BY sort_order ASC, id ASC');
     $stmt->execute();
     $ports = $stmt->fetchAll();
 } catch (Throwable $e) {

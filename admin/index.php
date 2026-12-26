@@ -75,8 +75,7 @@ try {
                   WHERE w.port_id = p.id
                     AND w.forecast_time BETWEEN NOW() AND DATE_ADD(NOW(), INTERVAL 48 HOUR)) AS max_wave_48h
            FROM ports p
-          WHERE p.port_code IN ('TWKHH', 'TWKEL')
-          ORDER BY p.id ASC"
+          ORDER BY p.sort_order ASC, p.id ASC"
     );
     $stmt->execute();
     $portWeatherSummary = $stmt->fetchAll();
@@ -131,7 +130,7 @@ $moduleCards = [
     ],
     [
         'title' => '匯入與同步',
-        'desc' => '一鍵同步 Open-Meteo 海氣象與 UTF-8／BIG5 CSV 匯入。',
+        'desc' => '9 港 Open-Meteo 海氣象、中央氣象署、GIS（179037／49099）、月報與 TWPORT 同步，以及 UTF-8／BIG5 CSV 匯入。',
         'href' => 'admin/import_sync.php',
         'icon' => 'bi-cloud-arrow-down',
         'accent' => 'accent-teal',
@@ -291,7 +290,7 @@ require __DIR__ . '/../includes/header.php';
       <div class="col-12 col-xl-5">
         <div class="card port-card h-100">
           <div class="port-card-header d-flex justify-content-between align-items-center">
-            <span><i class="bi bi-broadcast-pin me-1"></i>雙港海象摘要</span>
+            <span><i class="bi bi-broadcast-pin me-1"></i>各港海象摘要（動態 9 港）</span>
             <a href="<?= h(BASE_URL . '/admin/import_sync.php') ?>" class="small text-decoration-none">前往同步</a>
           </div>
           <div class="card-body">
@@ -300,6 +299,7 @@ require __DIR__ . '/../includes/header.php';
                 <i class="bi bi-cloud-slash"></i>目前無港口海象資料
               </div>
             <?php else: ?>
+              <div style="max-height: 420px; overflow-y: auto;">
               <?php foreach ($portWeatherSummary as $pw): ?>
                 <div class="d-flex justify-content-between align-items-center border rounded-3 px-3 py-2 mb-2">
                   <div>
@@ -312,6 +312,7 @@ require __DIR__ . '/../includes/header.php';
                   </div>
                 </div>
               <?php endforeach; ?>
+              </div>
             <?php endif; ?>
           </div>
         </div>
