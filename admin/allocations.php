@@ -102,12 +102,46 @@ function allocation_approve_transaction(PDO $pdo, array $data, int $selfId, int 
         $stmt->execute();
         $rules = $stmt->fetchAll();
 
+        if ($rules === []) {
+            $pdo->rollBack();
+            return [
+                'ok' => false,
+                'message' => '系統目前無啟用的浪高／安全規則，已暫停核准',
+                'wave_warning' => 0,
+            ];
+        }
+
         $waveWarning = 0;
         $warningMessage = '';
 
         if ($rules !== []) {
-            // 規格檢核沿用分級規則之吃水安全餘裕與船長比例上限（取最低門檻規則作為代表）
-            $rule = $rules[0];
+            // 規格檢核基準明確選取最嚴格值：船長比例上限取最小、吃水安全餘裕取最大（同值以 id 較小者穩定決勝）
+            $skippedChecks = [];
+            $lengthBaselineRule = null;
+            $draftBaselineRule = null;
+            foreach ($rules as $candidate) {
+                $candidateId = (int) $candidate['id'];
+                if (
+                    $lengthBaselineRule === null
+                    || (float) $candidate['length_ratio_limit'] < (float) $lengthBaselineRule['length_ratio_limit']
+                    || (
+                        (float) $candidate['length_ratio_limit'] === (float) $lengthBaselineRule['length_ratio_limit']
+                        && $candidateId < (int) $lengthBaselineRule['id']
+                    )
+                ) {
+                    $lengthBaselineRule = $candidate;
+                }
+                if (
+                    $draftBaselineRule === null
+                    || (float) $candidate['draft_safety_margin_m'] > (float) $draftBaselineRule['draft_safety_margin_m']
+                    || (
+                        (float) $candidate['draft_safety_margin_m'] === (float) $draftBaselineRule['draft_safety_margin_m']
+                        && $candidateId < (int) $draftBaselineRule['id']
+                    )
+                ) {
+                    $draftBaselineRule = $candidate;
+                }
+            }
 
             // ③ 船舶長度與吃水規格檢核（僅於船舶與碼頭對應欄位皆非 NULL 時檢核）
             if ($data['vessel_id'] !== null) {
@@ -126,7 +160,7 @@ function allocation_approve_transaction(PDO $pdo, array $data, int $selfId, int 
                     return ['ok' => false, 'message' => '核准攔截：找不到指定的船舶資料。', 'wave_warning' => 0];
                 }
 
-                $lengthRatio = (float) $rule['length_ratio_limit'];
+                $lengthRatio = (float) $lengthBaselineRule['length_ratio_limit'];
                 if ($berth['length_m'] !== null && $vessel['length_m'] !== null) {
                     $vesselLength = (float) $vessel['length_m'];
                     $berthLength = (float) $berth['length_m'];
@@ -138,15 +172,17 @@ function allocation_approve_transaction(PDO $pdo, array $data, int $selfId, int 
                             'message' => '核准攔截：船舶「' . $vessel['vessel_name'] . '」船長 ' . $fmt($vesselLength)
                                 . ' m 超過碼頭 ' . $berth['berth_code'] . ' 上限（碼頭長度 ' . $fmt($berthLength)
                                 . ' m × 船長比例上限 ' . $fmt($lengthRatio) . ' ＝ ' . $fmt($lengthLimit)
-                                . ' m，規則 ' . $rule['rule_code'] . '）。',
+                                . ' m，規則 ' . $lengthBaselineRule['rule_code'] . '）。',
                             'wave_warning' => 0,
                         ];
                     }
+                } else {
+                    $skippedChecks[] = '船長';
                 }
 
                 if ($berth['depth_m'] !== null && $vessel['draft_m'] !== null) {
                     $vesselDraft = (float) $vessel['draft_m'];
-                    $safetyMargin = (float) $rule['draft_safety_margin_m'];
+                    $safetyMargin = (float) $draftBaselineRule['draft_safety_margin_m'];
                     $berthDepth = (float) $berth['depth_m'];
                     $requiredDepth = $vesselDraft + $safetyMargin;
                     if ($requiredDepth > $berthDepth) {
@@ -156,10 +192,12 @@ function allocation_approve_transaction(PDO $pdo, array $data, int $selfId, int 
                             'message' => '核准攔截：船舶「' . $vessel['vessel_name'] . '」吃水 ' . $fmt($vesselDraft)
                                 . ' m ＋ 安全餘裕 ' . $fmt($safetyMargin) . ' m ＝ ' . $fmt($requiredDepth)
                                 . ' m，超過碼頭 ' . $berth['berth_code'] . ' 可用水深 ' . $fmt($berthDepth)
-                                . ' m（規則 ' . $rule['rule_code'] . '）。',
+                                . ' m（規則 ' . $draftBaselineRule['rule_code'] . '）。',
                             'wave_warning' => 0,
                         ];
                     }
+                } else {
+                    $skippedChecks[] = '吃水';
                 }
             }
 
@@ -238,9 +276,18 @@ function allocation_approve_transaction(PDO $pdo, array $data, int $selfId, int 
 
         $pdo->commit();
 
-        $message = $warningMessage !== ''
-            ? '排程已核准。' . $warningMessage
-            : '排程已核准，未偵測到撞期、規格或海象警示。';
+        $skipNote = '';
+        if ($skippedChecks !== []) {
+            $skipNote = '（因缺船長／吃水資料已略過該項自動比對：' . implode('、', $skippedChecks) . '）';
+        }
+
+        if ($warningMessage !== '') {
+            $message = '排程已核准。' . $warningMessage . $skipNote;
+        } elseif ($skipNote !== '') {
+            $message = '排程已核准。' . $skipNote;
+        } else {
+            $message = '排程已核准，未偵測到撞期、規格或海象警示。';
+        }
         return ['ok' => true, 'message' => $message, 'wave_warning' => $waveWarning];
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) {

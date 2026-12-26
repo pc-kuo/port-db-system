@@ -8,6 +8,14 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 
+if (!in_array('--force', $_SERVER['argv'] ?? [], true)) {
+    fwrite(
+        STDERR,
+        '[seed_demo] 警告：此腳本會寫入並覆寫示範資料與帳號，僅供全新示範環境初始化；若確定執行，請加上 --force 參數。' . PHP_EOL
+    );
+    exit(1);
+}
+
 require_once __DIR__ . '/../config/config.php';
 require_once __DIR__ . '/../includes/db.php';
 

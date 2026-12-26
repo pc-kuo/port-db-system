@@ -558,7 +558,7 @@ foreach ($files as $index => $fileName) {
             inspect_out('  編碼偵測：UTF-8（有效，無須轉碼）');
         } else {
             $isValidBig5 = mb_check_encoding($rawWithoutBom, 'BIG5');
-            $converted = mb_convert_encoding($rawWithoutBom, 'UTF-8', 'BIG5');
+            $converted = mb_convert_encoding($rawWithoutBom, 'UTF-8', 'BIG5,UTF-8');
             $hasAnomaly = !mb_check_encoding($converted, 'UTF-8')
                 || str_contains($converted, "\u{FFFD}")
                 || preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', $converted) === 1;

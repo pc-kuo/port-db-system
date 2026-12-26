@@ -10,13 +10,13 @@ Options -Indexes
     RewriteRule ^(?:config|database|includes|logs|scripts)(?:/|$) - [F,L,NC]
     RewriteRule ^\.git(?:/|$) - [F,L,NC]
 
-    # 禁止 HTTP 直接存取隱藏設定檔、SQL、日誌、lock、批次檔與暫存檔
+    # 禁止 HTTP 直接存取隱藏設定檔、SQL、日誌、lock、批次檔、暫存檔與 Markdown 文件
     RewriteRule (?:^|/)\.(?:gitignore|env)$ - [F,L,NC]
-    RewriteRule \.(?:sql|log|lock|bat|tmp)$ - [F,L,NC]
+    RewriteRule \.(?:sql|log|lock|bat|tmp|md)$ - [F,L,NC]
     RewriteRule \.tmp_ - [F,L,NC]
 </IfModule>
 
 # 檔案層級雙層防護（Apache 2.4）
-<FilesMatch "(^\.(?:gitignore|env|ht)|\.(?:sql|log|lock|bat|tmp)$|\.tmp_)">
+<FilesMatch "(^\.(?:gitignore|env|ht)|\.(?:sql|log|lock|bat|tmp|md)$|\.tmp_)">
     Require all denied
 </FilesMatch>

@@ -691,11 +691,19 @@ try {
     $stmt->execute();
     $syncLogs = $stmt->fetchAll();
 
+    // 健康卡片僅需每個來源最新一次執行與最新一次成功紀錄；以視窗函數限制每來源最多 2 筆，避免全表撈入 PHP。
     $stmt = $pdo->prepare(
-        'SELECT id, source_name, status, records_processed, encoding_detected, error_message, started_at, finished_at
-           FROM sync_logs
-          WHERE LEFT(source_name, 13) <> :test_prefix
-          ORDER BY id DESC'
+        "SELECT id, source_name, status, records_processed, encoding_detected, error_message, started_at, finished_at
+           FROM (
+               SELECT id, source_name, status, records_processed, encoding_detected, error_message, started_at, finished_at,
+                      ROW_NUMBER() OVER (PARTITION BY source_name ORDER BY id DESC) AS rn_any,
+                      ROW_NUMBER() OVER (PARTITION BY source_name, status ORDER BY id DESC) AS rn_status
+                 FROM sync_logs
+                WHERE LEFT(source_name, 13) <> :test_prefix
+           ) AS ranked_logs
+          WHERE rn_any = 1
+             OR (status = 'SUCCESS' AND rn_status = 1)
+          ORDER BY id DESC"
     );
     $stmt->execute([':test_prefix' => 'TEST_FAILURE:']);
     $healthLogs = $stmt->fetchAll();

@@ -106,7 +106,8 @@ try {
 
     // 郵輪旅客（8366）與門哨車輛（43488／43479）長期月序列（動態 7 港 has_monthly_stats=1）
     $stmt = $pdo->prepare(
-        'SELECT port_code, stat_year, stat_month, cruise_passengers, gate_vehicles
+        'SELECT port_code, stat_year, stat_month, vessel_calls, container_teu,
+                cargo_throughput_mt, cruise_passengers, gate_vehicles, data_source
            FROM v_port_monthly_kpi
           WHERE port_code IN (SELECT port_code FROM ports WHERE has_monthly_stats = 1)
           ORDER BY stat_year ASC, stat_month ASC, port_code ASC'
@@ -198,7 +199,7 @@ foreach ($allPorts as $portRow) {
 }
 
 // 貨物吞吐量（8369）未發布判定：data_source 不含 8369 且 cargo_throughput_mt 為 0（或 NULL）
-// 例：TWPORT_8365_8368 的 2026-09、2026-10 為尚未發布，不可當成實際 0 吞吐量。
+// 未發布月份不可當成實際 0 吞吐量。
 $cargoUnpublishedFlags = [];
 foreach ($monthlyRows as $row) {
     $sourceKey = (string) $row['port_code'];
@@ -249,7 +250,7 @@ foreach ($monthlyRows as $row) {
     }
 }
 
-// 郵輪旅客長期序列：NULL 保留為 null（2001～2011 無來源資料，不可誤標 0）。
+// 郵輪旅客長期序列：NULL 保留為 null（無來源期間不可誤標 0）。
 // 階段 8C-2：動態 7 港（has_monthly_stats=1），可依 ?port= 單港檢視。
 $cruiseMap = [];
 $gateMap = [];
@@ -321,7 +322,7 @@ if ($cruiseMinYm !== null && $cruiseMaxYm !== null && $cruiseMinYm <= $cruiseMax
     }
 }
 
-// 門哨進出車輛：依實際有值年份動態產生標籤（官方年報 2024～2025；2026 尚未發布不延伸、不以 0 表示）。
+// 門哨進出車輛：依實際有值年份動態產生標籤（未發布年度不延伸、不以 0 表示）。
 $gateMinYm = null;
 $gateMaxYm = null;
 foreach ($activeMonthlyCodes as $mc) {
@@ -374,6 +375,138 @@ if ($gateMinYm !== null && $gateMaxYm !== null && $gateMinYm <= $gateMaxYm) {
         }
     }
 }
+
+// 動態計算資料涵蓋期間與未發布年份／月份，避免跨年度後文案仍寫死年份或月份。
+$ymLabel = static function (?int $ym): string {
+    if ($ym === null) {
+        return '無資料';
+    }
+    return sprintf('%d-%02d', intdiv($ym, 100), $ym % 100);
+};
+$monthlyAvailableYm = [];
+$monthlyDataMaxYm = null;
+$cargoPublishedYmSet = [];
+$gateYearValues = [];
+foreach ($longTermRows as $row) {
+    $rowYear = (int) $row['stat_year'];
+    $rowMonth = (int) $row['stat_month'];
+    if ($rowMonth < 1 || $rowMonth > 12) {
+        continue;
+    }
+    $ym = $rowYear * 100 + $rowMonth;
+    $monthlyAvailableYm[$ym] = true;
+    if (($row['vessel_calls'] ?? null) !== null || ($row['container_teu'] ?? null) !== null) {
+        if ($monthlyDataMaxYm === null || $ym > $monthlyDataMaxYm) {
+            $monthlyDataMaxYm = $ym;
+        }
+    }
+    $sourceName = (string) ($row['data_source'] ?? '');
+    $cargoRaw = $row['cargo_throughput_mt'] ?? null;
+    $cargoIsUnpublished = strpos($sourceName, '8369') === false
+        && ($cargoRaw === null || (is_numeric($cargoRaw) && (float) $cargoRaw === 0.0));
+    if (!$cargoIsUnpublished && $cargoRaw !== null) {
+        $cargoPublishedYmSet[$ym] = true;
+    }
+    if (($row['gate_vehicles'] ?? null) !== null) {
+        $gateYearValues[$rowYear] = true;
+    }
+}
+ksort($monthlyAvailableYm);
+$cargoPublishedMaxYm = $cargoPublishedYmSet !== [] ? (int) max(array_keys($cargoPublishedYmSet)) : null;
+$cargoPendingLabels = [];
+if ($cargoPublishedMaxYm !== null) {
+    foreach (array_keys($monthlyAvailableYm) as $ym) {
+        $ym = (int) $ym;
+        if ($ym > $cargoPublishedMaxYm && !isset($cargoPublishedYmSet[$ym])) {
+            $cargoPendingLabels[] = $ymLabel($ym);
+        }
+    }
+}
+$monthlyLatestLabel = $ymLabel($monthlyDataMaxYm);
+$cargoLatestLabel = $ymLabel($cargoPublishedMaxYm);
+$cargoPendingText = $cargoPendingLabels !== [] ? implode('、', $cargoPendingLabels) : '';
+
+$earliestMonthlyYm = $monthlyAvailableYm !== [] ? (int) array_key_first($monthlyAvailableYm) : null;
+$cruiseFirstYm = $cruiseFirstLabel !== null ? (int) str_replace('-', '', $cruiseFirstLabel) : null;
+$cruiseMissingEndYm = null;
+if ($cruiseFirstYm !== null) {
+    $prevYear = intdiv($cruiseFirstYm, 100);
+    $prevMonth = $cruiseFirstYm % 100 - 1;
+    if ($prevMonth < 1) {
+        $prevMonth = 12;
+        $prevYear--;
+    }
+    $cruiseMissingEndYm = $prevYear * 100 + $prevMonth;
+}
+$cruiseMissingRangeText = null;
+if ($earliestMonthlyYm !== null && $cruiseMissingEndYm !== null && $earliestMonthlyYm <= $cruiseMissingEndYm) {
+    $cruiseMissingRangeText = $ymLabel($earliestMonthlyYm) . '～' . $ymLabel($cruiseMissingEndYm);
+}
+$cruiseRangeText = ($cruiseFirstLabel !== null && $cruiseLastLabel !== null)
+    ? $cruiseFirstLabel . '～' . $cruiseLastLabel
+    : '無資料';
+$cruiseLatestLabel = $cruiseLastLabel ?? '無資料';
+
+$gateRangeText = ($gateFirstLabel !== null && $gateLastLabel !== null)
+    ? $gateFirstLabel . '～' . $gateLastLabel
+    : '無資料';
+$gateFirstYear = $gateFirstLabel !== null ? (int) substr($gateFirstLabel, 0, 4) : null;
+$gateLastYear = $gateLastLabel !== null ? (int) substr($gateLastLabel, 0, 4) : null;
+$gateFirstYearText = $gateFirstYear !== null ? (string) $gateFirstYear : '—';
+$gateLastYearText = $gateLastYear !== null ? (string) $gateLastYear : '—';
+$gateFirstRocText = $gateFirstYear !== null ? (string) ($gateFirstYear - 1911) : '—';
+$gateLastRocText = $gateLastYear !== null ? (string) ($gateLastYear - 1911) : '—';
+$gateUnpublishedFromYear = $gateLastYear !== null ? $gateLastYear + 1 : null;
+$gateUnpublishedYears = [];
+if ($gateUnpublishedFromYear !== null) {
+    foreach (array_keys($monthlyAvailableYm) as $ym) {
+        $yearValue = intdiv((int) $ym, 100);
+        if (
+            $yearValue >= $gateUnpublishedFromYear
+            && !isset($gateYearValues[$yearValue])
+            && !in_array($yearValue, $gateUnpublishedYears, true)
+        ) {
+            $gateUnpublishedYears[] = $yearValue;
+        }
+    }
+}
+sort($gateUnpublishedYears);
+$gateUnpublishedYearsText = implode('、', $gateUnpublishedYears);
+$gateNullPortLabels = [];
+$gateZeroPortLabels = [];
+if ($gateLastYear !== null) {
+    $latestGateValuesByPort = [];
+    foreach ($longTermRows as $row) {
+        $portCode = (string) $row['port_code'];
+        if ((int) $row['stat_year'] !== $gateLastYear || !in_array($portCode, $monthlyPortCodes, true)) {
+            continue;
+        }
+        if (!isset($latestGateValuesByPort[$portCode])) {
+            $latestGateValuesByPort[$portCode] = ['has_non_null' => false, 'max' => null];
+        }
+        if ($row['gate_vehicles'] !== null) {
+            $gateNumber = (int) $row['gate_vehicles'];
+            $latestGateValuesByPort[$portCode]['has_non_null'] = true;
+            if (
+                $latestGateValuesByPort[$portCode]['max'] === null
+                || $gateNumber > $latestGateValuesByPort[$portCode]['max']
+            ) {
+                $latestGateValuesByPort[$portCode]['max'] = $gateNumber;
+            }
+        }
+    }
+    foreach ($monthlyPortCodes as $portCode) {
+        $portLabel = (string) ($portNameByCode[$portCode] ?? $portCode) . '（' . $portCode . '）';
+        $portGateInfo = $latestGateValuesByPort[$portCode] ?? ['has_non_null' => false, 'max' => null];
+        if (!$portGateInfo['has_non_null']) {
+            $gateNullPortLabels[] = $portLabel;
+        } elseif ((int) $portGateInfo['max'] === 0) {
+            $gateZeroPortLabels[] = $portLabel;
+        }
+    }
+}
+$gateNullPortsText = $gateNullPortLabels !== [] ? implode('、', $gateNullPortLabels) : '部分港口';
+$gateZeroPortsText = $gateZeroPortLabels !== [] ? implode('、', $gateZeroPortLabels) : '部分港口';
 
 $teuDatasets = [];
 $momDatasets = [];
@@ -553,9 +686,14 @@ require __DIR__ . '/../includes/header.php';
 <div class="alert alert-info d-flex align-items-start gap-2 mb-4" role="note">
   <i class="bi bi-info-circle-fill mt-1"></i>
   <div class="small">
-    <strong>資料發布進度：</strong>8365／8368 最新至 2026-10；8369 貨物吞吐量最新至 2026-08（2026-09、2026-10 尚未發布）；
-    8366 郵輪旅客人次 <?= h(($cruiseFirstLabel ?? '—') . '～' . ($cruiseLastLabel ?? '—')) ?>（2001～2011 無來源資料，維持 NULL／表格以「—」呈現，不誤標 0）；
-    43488／43479 門哨進出車輛涵蓋 <?= h(($gateFirstLabel ?? '—') . '～' . ($gateLastLabel ?? '—')) ?>（2026 官方尚未發布；蘇澳港門哨欄位為 NULL、花蓮港 2025 門哨為 0）。
+    <strong>資料發布進度：</strong>8365／8368 最新至 <?= h($monthlyLatestLabel) ?>；
+    8369 貨物吞吐量最新至 <?= h($cargoLatestLabel) ?><?php if ($cargoPendingLabels !== []): ?>（<?= h($cargoPendingText) ?> 尚未發布）<?php endif; ?>；
+    8366 郵輪旅客人次 <?= h($cruiseRangeText) ?><?php if ($cruiseFirstLabel !== null && $cruiseLastLabel !== null && $cruiseMissingRangeText !== null): ?>（<?= h($cruiseMissingRangeText) ?> 無來源資料，維持 NULL／表格以「—」呈現，不誤標 0）<?php endif; ?>；
+    <?php if ($gateFirstLabel !== null && $gateLastLabel !== null): ?>
+      43488／43479 門哨進出車輛涵蓋 <?= h($gateRangeText) ?>（<?php if ($gateUnpublishedYears !== []): ?><?= h($gateUnpublishedYearsText) ?> 官方尚未發布；<?php endif; ?><?= h($gateNullPortsText) ?> 門哨欄位為 NULL、<?= h($gateZeroPortsText) ?> <?= h($gateLastYearText) ?> 年門哨為 0）。
+    <?php else: ?>
+      43488／43479 門哨進出車輛：無資料。
+    <?php endif; ?>
     <?= h($nonMonthlyText) ?> 無月報資料；尚未發布月份之貨物吞吐量以「尚未發布」淡化顯示、月成長率以「—」呈現，圖表資料輸出 JSON <code>null</code> 斷點，不以 0 誤導。
   </div>
 </div>
@@ -732,7 +870,7 @@ require __DIR__ . '/../includes/header.php';
 <div class="card port-card mb-4">
   <div class="port-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
     <span><i class="bi bi-graph-up me-1"></i>各港貨物吞吐量月趨勢（<?= h($selectedPort === 'ALL' ? count($activeMonthlyCodes) . ' 港' : $selectedPortName) ?>）</span>
-    <span class="badge text-bg-light border text-muted"><?= h((string) $selectedYear) ?> 年｜8369 最新至 2026-08</span>
+    <span class="badge text-bg-light border text-muted"><?= h((string) $selectedYear) ?> 年｜8369 最新至 <?= h($cargoLatestLabel) ?></span>
   </div>
   <div class="card-body">
     <?php if ($monthlyRows === []): ?>
@@ -749,11 +887,11 @@ require __DIR__ . '/../includes/header.php';
   </div>
 </div>
 
-<!-- 圖表 4：郵輪旅客人次長期月趨勢（2012-01～2026-10；2001-2011 NULL 斷點） -->
+<!-- 圖表 4：郵輪旅客人次長期月趨勢（無來源期間保留 NULL 斷點） -->
 <div class="card port-card mb-4">
   <div class="port-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
     <span><i class="bi bi-graph-up me-1"></i>各港郵輪旅客人次月趨勢（<?= h($selectedPort === 'ALL' ? count($activeMonthlyCodes) . ' 港' : $selectedPortName) ?>）</span>
-    <span class="badge text-bg-light border text-muted">8366 最新至 2026-10</span>
+    <span class="badge text-bg-light border text-muted">8366 最新至 <?= h($cruiseLatestLabel) ?></span>
   </div>
   <div class="card-body">
     <div class="port-chart-box">
@@ -761,24 +899,30 @@ require __DIR__ . '/../includes/header.php';
     </div>
     <div class="port-data-note mt-2">
       口徑：<strong>郵輪母港人次＋郵輪掛靠港人次</strong>（去空白／逗號後相加）；依 <code>ports.has_monthly_stats=1</code> 動態呈現 7 港（<?= h($nonMonthlyText) ?> 無月報）。
-      2001-01～2011-12 無來源資料，維持 NULL／圖表空白（表格以「—」顯示），不誤標為 0；資料自 2012-01 起至 2026-10；缺值維持 <code>null</code>。
+      <?php if ($cruiseFirstLabel !== null && $cruiseLastLabel !== null && $cruiseMissingRangeText !== null): ?>
+        <?= h($cruiseMissingRangeText) ?> 無來源資料，維持 NULL／圖表空白（表格以「—」顯示），不誤標為 0；資料自 <?= h($cruiseFirstLabel) ?> 起至 <?= h($cruiseLastLabel) ?>；缺值維持 <code>null</code>。
+      <?php elseif ($cruiseFirstLabel !== null && $cruiseLastLabel !== null): ?>
+        資料自 <?= h($cruiseFirstLabel) ?> 起至 <?= h($cruiseLastLabel) ?>；缺值維持 <code>null</code>。
+      <?php else: ?>
+        目前無資料；缺值維持 <code>null</code>。
+      <?php endif; ?>
     </div>
   </div>
 </div>
 
-<!-- 圖表 5：門哨進出車輛月趨勢（2024～2025 真實資料；2026 官方尚未發布） -->
+<!-- 圖表 5：門哨進出車輛月趨勢（依實際有值年份動態呈現） -->
 <div class="card port-card mb-4">
   <div class="port-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
     <span><i class="bi bi-bar-chart-line me-1"></i>各港門哨進出車輛月趨勢（<?= h($selectedPort === 'ALL' ? count($activeMonthlyCodes) . ' 港' : $selectedPortName) ?>）</span>
-    <span class="badge text-bg-light border text-muted"><?= h(($gateFirstLabel ?? '—') . '～' . ($gateLastLabel ?? '—')) ?> 真實資料</span>
+    <span class="badge text-bg-light border text-muted"><?= h($gateRangeText) ?><?= $gateFirstLabel !== null && $gateLastLabel !== null ? ' 真實資料' : '' ?></span>
   </div>
   <div class="card-body">
     <div class="port-chart-box">
       <canvas id="gateLongChart" aria-label="所選港口門哨進出車輛月趨勢長條圖" role="img"></canvas>
     </div>
     <div class="port-data-note mt-2">
-      口徑：同月 In＋Out 進出車輛數（去千分位）；2024 年為 113 年官方年報一次性回補（43488／43479，僅高雄／基隆），2025 年為 114 年官方年報（43488／43479）。
-      誠實標註：<strong>2026 年官方尚未發布</strong>，不延伸圖表、不以 0 表示；<strong>蘇澳港（TWSUO）門哨欄位為 NULL</strong>、<strong>花蓮港（TWHUN）2025 年門哨為 0</strong>、其餘港口自 2025 年起有值；年度明細表 2026 年顯示「尚未發布」。
+      口徑：同月 In＋Out 進出車輛數（去千分位）；<?= h($gateFirstYearText) ?> 年為 <?= h($gateFirstRocText) ?> 年官方年報一次性回補（43488／43479，僅高雄／基隆），<?= h($gateLastYearText) ?> 年為 <?= h($gateLastRocText) ?> 年官方年報（43488／43479）。
+      誠實標註：<?php if ($gateUnpublishedYears !== []): ?><strong><?= h($gateUnpublishedYearsText) ?> 年官方尚未發布</strong>，不延伸圖表、不以 0 表示；<?php else: ?><strong>後續年度尚無未發布資料</strong>；<?php endif; ?><strong><?= h($gateNullPortsText) ?> 門哨欄位為 NULL</strong>、<strong><?= h($gateZeroPortsText) ?> <?= h($gateLastYearText) ?> 年門哨為 0</strong>、其餘港口自 <?= h($gateLastYearText) ?> 年起有值；年度明細表<?php if ($gateUnpublishedYears !== []): ?> <?= h($gateUnpublishedYearsText) ?> 年<?php endif; ?>顯示「尚未發布」。
     </div>
   </div>
 </div>
@@ -853,7 +997,9 @@ require __DIR__ . '/../includes/header.php';
                 $prevMonthMissingOrUnpublished = $rowMonth > 1
                     && (!array_key_exists($rowMonth - 1, $prevMonthFlags) || ($prevMonthFlags[$rowMonth - 1] ?? false));
                 $cargoMomPct = ($cargoUnpublished || $prevMonthMissingOrUnpublished) ? null : $row['cargo_mom_pct'];
-                $gateUnpublished = $row['gate_vehicles'] === null && (int) $row['stat_year'] >= 2026;
+                $gateUnpublished = $row['gate_vehicles'] === null
+                    && $gateUnpublishedFromYear !== null
+                    && (int) $row['stat_year'] >= $gateUnpublishedFromYear;
               ?>
               <tr>
                 <td class="text-nowrap">
@@ -880,7 +1026,7 @@ require __DIR__ . '/../includes/header.php';
                 <td class="text-end"><?= h($formatNumber($row['cruise_passengers'], 0)) ?></td>
                 <td class="text-end<?= $gateUnpublished ? ' text-muted' : '' ?>">
                   <?php if ($gateUnpublished): ?>
-                    <span class="port-unpublished" title="門哨進出車輛官方尚未發布（2026）">尚未發布</span>
+                    <span class="port-unpublished" title="門哨進出車輛官方尚未發布（<?= h((string) (int) $row['stat_year']) ?>）">尚未發布</span>
                   <?php else: ?>
                     <?= h($formatNumber($row['gate_vehicles'], 0)) ?>
                   <?php endif; ?>
@@ -901,7 +1047,7 @@ require __DIR__ . '/../includes/header.php';
   <div class="card-body border-top small text-muted">
     <i class="bi bi-info-circle me-1"></i>
     貨物吞吐量單位依 port_monthly_stats 定義（公噸）；TEU 月成長率與吞吐量月成長率為 NULL 時以「—」顯示（首月或前月未發布／缺漏致無比較基準）。8369 尚未發布月份顯示「尚未發布」，不以 0 或 -100.00% 假象呈現。
-    郵輪旅客人次口徑為「郵輪母港人次＋郵輪掛靠港人次」，2001～2011 無來源資料顯示「—」；門哨進出車輛為同月 In＋Out，2024～2025 為官方年報真實資料，2026 官方尚未發布顯示「尚未發布」。
+    郵輪旅客人次口徑為「郵輪母港人次＋郵輪掛靠港人次」，<?php if ($cruiseMissingRangeText !== null): ?><?= h($cruiseMissingRangeText) ?> 無來源資料顯示「—」；<?php endif; ?>門哨進出車輛為同月 In＋Out，官方年報資料涵蓋 <?= h($gateRangeText) ?>；<?= h($gateUnpublishedYears !== [] ? $gateUnpublishedYearsText . ' 年' : '後續年度') ?>官方尚未發布顯示「尚未發布」。
   </div>
 </div>
 
@@ -1115,7 +1261,7 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   }
 
-  // 圖表 4：郵輪旅客人次長期月趨勢折線圖（2001～2011 為 null，圖表保持空白斷點）
+  // 圖表 4：郵輪旅客人次長期月趨勢折線圖（無來源期間為 null，圖表保持空白斷點）
   var cruise = payload.cruise_long || {};
   var cruiseCanvas = document.getElementById('cruiseLongChart');
   if (cruiseCanvas) {
@@ -1187,7 +1333,7 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   }
 
-  // 圖表 5：門哨進出車輛月趨勢長條圖（2024～2025 真實資料；2026 未發布不延伸）
+  // 圖表 5：門哨進出車輛月趨勢長條圖（依實際有值年份動態呈現，未發布年度不延伸）
   var gate = payload.gate_long || {};
   var gateCanvas = document.getElementById('gateLongChart');
   if (gateCanvas) {

@@ -45,7 +45,7 @@ if ($method === 'POST') {
             $lengthRatio = admin_required_decimal($rawRatio, '船長比例上限', 0.01, 1.50);
 
             $stmt = $pdo->prepare(
-                'SELECT id, max_wave_height_m, draft_safety_margin_m, length_ratio_limit, is_active
+                'SELECT id, berth_category, max_wave_height_m, draft_safety_margin_m, length_ratio_limit, is_active
                    FROM alert_rules
                   WHERE id = :id
                   LIMIT 1'
@@ -55,6 +55,35 @@ if ($method === 'POST') {
             $current = $stmt->fetch();
             if ($current === false) {
                 throw new InvalidArgumentException('找不到要更新的預警規則。');
+            }
+
+            $stmt = $pdo->prepare(
+                'SELECT id
+                   FROM alert_rules
+                  WHERE max_wave_height_m = :max_wave_height_m
+                    AND id <> :id
+                  LIMIT 1'
+            );
+            $stmt->bindValue(':max_wave_height_m', $maxWave, PDO::PARAM_STR);
+            $stmt->bindValue(':id', $editId, PDO::PARAM_INT);
+            $stmt->execute();
+            if ($stmt->fetchColumn() !== false) {
+                throw new InvalidArgumentException('最大浪高門檻不可與其他預警規則重複。');
+            }
+
+            if ((int) $current['is_active'] === 1 && $isActive === 0 && (string) $current['berth_category'] === 'ALL') {
+                $stmt = $pdo->prepare(
+                    "SELECT COUNT(*)
+                       FROM alert_rules
+                      WHERE berth_category = 'ALL'
+                        AND is_active = 1
+                        AND id <> :id"
+                );
+                $stmt->bindValue(':id', $editId, PDO::PARAM_INT);
+                $stmt->execute();
+                if ((int) $stmt->fetchColumn() <= 0) {
+                    throw new InvalidArgumentException('不可停用最後一條啟用中的 ALL 規則，否則系統將因無有效安全規則而暫停核准排程。');
+                }
             }
 
             $unchanged = (string) $current['max_wave_height_m'] === $maxWave
@@ -103,7 +132,7 @@ try {
         'SELECT id, rule_code, berth_category, max_wave_height_m, draft_safety_margin_m,
                 length_ratio_limit, is_active, updated_at
            FROM alert_rules
-          ORDER BY id ASC'
+          ORDER BY max_wave_height_m ASC, id ASC'
     );
     $stmt->execute();
     $rules = $stmt->fetchAll();
@@ -228,6 +257,7 @@ require __DIR__ . '/../includes/header.php';
             <table class="table table-hover port-table port-table-sm mb-0">
               <thead>
                 <tr>
+                  <th>順序</th>
                   <th>#</th>
                   <th>規則代碼</th>
                   <th>適用碼頭類別</th>
@@ -241,8 +271,11 @@ require __DIR__ . '/../includes/header.php';
                 </tr>
               </thead>
               <tbody>
+                <?php $orderIndex = 0; ?>
                 <?php foreach ($rules as $rule): ?>
+                  <?php $orderIndex++; ?>
                   <tr<?= (int) $rule['id'] === $editId ? ' class="table-active"' : '' ?>>
+                    <td><?= h((string) $orderIndex) ?></td>
                     <td><code><?= h((string) $rule['id']) ?></code></td>
                     <td class="fw-semibold"><?= h((string) $rule['rule_code']) ?></td>
                     <td><?= h($categoryLabels[(string) $rule['berth_category']] ?? (string) $rule['berth_category']) ?></td>
@@ -268,6 +301,9 @@ require __DIR__ . '/../includes/header.php';
                 <?php endforeach; ?>
               </tbody>
             </table>
+          </div>
+          <div class="port-data-note m-3 mt-2">
+            <i class="bi bi-info-circle me-1"></i>規則清單依最大浪高門檻遞增排序；船長／吃水檢核依啟用規則最嚴格基準執行（船長比例上限取最小值、吃水安全餘裕取最大值）。
           </div>
         <?php endif; ?>
       </div>
