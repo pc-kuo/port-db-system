@@ -2,15 +2,13 @@
 declare(strict_types=1);
 
 /**
- * 階段 8B：GIS 全 9 港最近港歸屬重算（僅 CLI；本階段僅支援 --dry-run）。
+ * 階段 8C-1：GIS 全 9 港最近港歸屬重算（CLI）。
  *
  * 依 ports 表非空 lat／lng 動態計算 Haversine 最近港：
  *   - 超過 --radius（預設 35 公里）或無座標者歸 OTHER；
  *   - 距離相同時以 port_code 字母序決定（穩定決策）；
- *   - --dry-run 不改動 navigation_notices／artificial_reefs 既有 near_port。
- *
- * 正式寫入與 sync_logs（BACKFILL:GIS_NEAR_PORT）留待 8C-1 與新版
- * scripts/sync_gis_open_data.php 同步執行。
+ *   - --dry-run 只試算，不改動 navigation_notices／artificial_reefs 既有 near_port；
+ *   - 正式模式以交易更新變更列，成功後寫入 sync_logs（BACKFILL:GIS_NEAR_PORT）。
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -43,12 +41,7 @@ foreach (array_slice($argv, 1) as $arg) {
         continue;
     }
     fwrite(STDERR, '[recompute_gis] 不支援的參數：' . $arg . PHP_EOL);
-    fwrite(STDERR, '用法：php scripts/recompute_gis_near_port.php --dry-run [--radius=35]' . PHP_EOL);
-    exit(2);
-}
-
-if (!$dryRun) {
-    fwrite(STDERR, '[recompute_gis] 本階段僅支援 --dry-run；正式寫入留待 8C-1 同步改造。' . PHP_EOL);
+    fwrite(STDERR, '用法：php scripts/recompute_gis_near_port.php [--dry-run] [--radius=35]' . PHP_EOL);
     exit(2);
 }
 
@@ -150,75 +143,136 @@ $orderedCodes = array_values(array_unique($orderedCodes));
 $tableDefs = [
     'navigation_notices' => [
         'label' => '導航布告',
-        'sql' => 'SELECT `id`, `center_lat`, `center_lng`, `near_port` FROM `navigation_notices` ORDER BY `id` ASC',
+        'select' => 'SELECT `id`, `center_lat`, `center_lng`, `near_port` FROM `navigation_notices` ORDER BY `id` ASC',
+        'select_for_update' => 'SELECT `id`, `center_lat`, `center_lng`, `near_port` FROM `navigation_notices` ORDER BY `id` ASC FOR UPDATE',
+        'update' => 'UPDATE `navigation_notices` SET `near_port` = :near_port WHERE `id` = :id',
     ],
     'artificial_reefs' => [
         'label' => '人工魚礁',
-        'sql' => 'SELECT `id`, `center_lat`, `center_lng`, `near_port` FROM `artificial_reefs` ORDER BY `id` ASC',
+        'select' => 'SELECT `id`, `center_lat`, `center_lng`, `near_port` FROM `artificial_reefs` ORDER BY `id` ASC',
+        'select_for_update' => 'SELECT `id`, `center_lat`, `center_lng`, `near_port` FROM `artificial_reefs` ORDER BY `id` ASC FOR UPDATE',
+        'update' => 'UPDATE `artificial_reefs` SET `near_port` = :near_port WHERE `id` = :id',
     ],
 ];
 
-echo '=== GIS 最近港歸屬重算（--dry-run，不改動 DB）===' . PHP_EOL;
+$startedAt = date('Y-m-d H:i:s');
+$summaryParts = [];
+$totalChanged = 0;
+$totalRowsAll = 0;
+
+echo '=== GIS 最近港歸屬重算（' . ($dryRun ? '--dry-run，不改動 DB' : '正式模式，交易更新並寫入 sync_logs') . '）===' . PHP_EOL;
 printf("半徑：%.2f 公里；參與港口：%d 港（%s）\n", $radiusKm, count($portsForGeo), implode('、', array_map(static fn (array $p): string => (string) $p['port_code'], $portsForGeo)));
 
-foreach ($tableDefs as $table => $def) {
-    $stmt = $pdo->prepare($def['sql']);
-    $stmt->execute();
+try {
+    if (!$dryRun) {
+        $pdo->beginTransaction();
+    }
 
-    $before = array_fill_keys($orderedCodes, 0);
-    $after = array_fill_keys($orderedCodes, 0);
-    $transitions = [];
-    $totalRows = 0;
-    $nullCenterRows = 0;
+    foreach ($tableDefs as $table => $def) {
+        $stmt = $pdo->prepare($dryRun ? $def['select'] : $def['select_for_update']);
+        $stmt->execute();
 
-    while ($row = $stmt->fetch()) {
-        $totalRows++;
-        if ($row['center_lat'] === null || $row['center_lng'] === null || $row['center_lat'] === '' || $row['center_lng'] === '') {
-            $nullCenterRows++;
-        }
-        $fromCode = trim((string) ($row['near_port'] ?? 'OTHER'));
-        if ($fromCode === '') {
-            $fromCode = 'OTHER';
-        }
-        if (!array_key_exists($fromCode, $before)) {
-            $before[$fromCode] = 0;
-        }
-        $before[$fromCode]++;
+        $before = array_fill_keys($orderedCodes, 0);
+        $after = array_fill_keys($orderedCodes, 0);
+        $transitions = [];
+        $changedRows = [];
+        $totalRows = 0;
+        $nullCenterRows = 0;
 
-        $toCode = recompute_gis_resolve_near_port($row['center_lat'], $row['center_lng'], $portsForGeo, $radiusKm);
-        if (!array_key_exists($toCode, $after)) {
-            $after[$toCode] = 0;
-        }
-        $after[$toCode]++;
+        while ($row = $stmt->fetch()) {
+            $totalRows++;
+            if ($row['center_lat'] === null || $row['center_lng'] === null || $row['center_lat'] === '' || $row['center_lng'] === '') {
+                $nullCenterRows++;
+            }
+            $fromCode = trim((string) ($row['near_port'] ?? 'OTHER'));
+            if ($fromCode === '') {
+                $fromCode = 'OTHER';
+            }
+            if (!array_key_exists($fromCode, $before)) {
+                $before[$fromCode] = 0;
+            }
+            $before[$fromCode]++;
 
-        if ($fromCode !== $toCode) {
-            $key = $fromCode . ' -> ' . $toCode;
-            $transitions[$key] = ($transitions[$key] ?? 0) + 1;
+            $toCode = recompute_gis_resolve_near_port($row['center_lat'], $row['center_lng'], $portsForGeo, $radiusKm);
+            if (!array_key_exists($toCode, $after)) {
+                $after[$toCode] = 0;
+            }
+            $after[$toCode]++;
+
+            if ($fromCode !== $toCode) {
+                $key = $fromCode . ' -> ' . $toCode;
+                $transitions[$key] = ($transitions[$key] ?? 0) + 1;
+                $changedRows[] = ['id' => (int) $row['id'], 'near_port' => $toCode];
+            }
+        }
+
+        $changedCount = count($changedRows);
+        $totalChanged += $changedCount;
+        $totalRowsAll += $totalRows;
+        $summaryParts[] = $table . '=' . $changedCount . '/' . $totalRows;
+
+        if (!$dryRun && $changedRows !== []) {
+            $updateStmt = $pdo->prepare($def['update']);
+            foreach ($changedRows as $changed) {
+                $updateStmt->bindValue(':near_port', $changed['near_port'], PDO::PARAM_STR);
+                $updateStmt->bindValue(':id', $changed['id'], PDO::PARAM_INT);
+                $updateStmt->execute();
+            }
+        }
+
+        echo PHP_EOL . '--- ' . $def['label'] . '（' . $table . '）---' . PHP_EOL;
+        printf("總筆數：%d；無座標：%d；未變更：%d；變更：%d\n", $totalRows, $nullCenterRows, $totalRows - array_sum($transitions), array_sum($transitions));
+        printf("%-10s %10s %10s %10s\n", '港口代碼', '變更前', '重算後', '差異');
+        $displayCodes = $orderedCodes;
+        foreach (array_keys($before + $after) as $code) {
+            if (!in_array($code, $displayCodes, true)) {
+                $displayCodes[] = $code;
+            }
+        }
+        foreach ($displayCodes as $code) {
+            $beforeCount = (int) ($before[$code] ?? 0);
+            $afterCount = (int) ($after[$code] ?? 0);
+            printf("%-10s %10d %10d %+10d\n", $code, $beforeCount, $afterCount, $afterCount - $beforeCount);
+        }
+
+        echo '轉移摘要：' . PHP_EOL;
+        if ($transitions === []) {
+            echo '  （無轉移）' . PHP_EOL;
+        } else {
+            ksort($transitions);
+            foreach ($transitions as $transition => $count) {
+                echo '  ' . $transition . '：' . $count . PHP_EOL;
+            }
         }
     }
 
-    echo PHP_EOL . '--- ' . $def['label'] . '（' . $table . '）---' . PHP_EOL;
-    printf("總筆數：%d；無座標：%d；未變更：%d；變更：%d\n", $totalRows, $nullCenterRows, $totalRows - array_sum($transitions), array_sum($transitions));
-    printf("%-10s %10s %10s %10s\n", '港口代碼', '變更前', '重算後', '差異');
-    $displayCodes = $orderedCodes;
-    foreach (array_keys($before + $after) as $code) {
-        if (!in_array($code, $displayCodes, true)) {
-            $displayCodes[] = $code;
-        }
+    if (!$dryRun) {
+        $note = '半徑=' . number_format($radiusKm, 2, '.', '') . ' 公里；參與港口='
+            . implode('、', array_map(static fn (array $p): string => (string) $p['port_code'], $portsForGeo))
+            . '；變更列數=' . $totalChanged . '／' . $totalRowsAll
+            . '（' . implode('、', $summaryParts) . '）'
+            . '；等距決策依 port_code 字母序';
+        $logStmt = $pdo->prepare(
+            'INSERT INTO `sync_logs`
+                (`source_name`, `status`, `records_processed`, `encoding_detected`, `error_message`, `started_at`, `finished_at`)
+             VALUES
+                (:source_name, :status, :records_processed, :encoding_detected, :error_message, :started_at, :finished_at)'
+        );
+        $logStmt->bindValue(':source_name', 'BACKFILL:GIS_NEAR_PORT', PDO::PARAM_STR);
+        $logStmt->bindValue(':status', 'SUCCESS', PDO::PARAM_STR);
+        $logStmt->bindValue(':records_processed', $totalChanged, PDO::PARAM_INT);
+        $logStmt->bindValue(':encoding_detected', 'UTF-8', PDO::PARAM_STR);
+        $logStmt->bindValue(':error_message', mb_substr($note, 0, 10000, 'UTF-8'), PDO::PARAM_STR);
+        $logStmt->bindValue(':started_at', $startedAt, PDO::PARAM_STR);
+        $logStmt->bindValue(':finished_at', date('Y-m-d H:i:s'), PDO::PARAM_STR);
+        $logStmt->execute();
+        $pdo->commit();
+        echo PHP_EOL . '=== 正式重算完成：更新 ' . $totalChanged . ' 列；已寫入 sync_logs（BACKFILL:GIS_NEAR_PORT）===' . PHP_EOL;
     }
-    foreach ($displayCodes as $code) {
-        $beforeCount = (int) ($before[$code] ?? 0);
-        $afterCount = (int) ($after[$code] ?? 0);
-        printf("%-10s %10d %10d %+10d\n", $code, $beforeCount, $afterCount, $afterCount - $beforeCount);
+} catch (Throwable $e) {
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
     }
-
-    echo '轉移摘要：' . PHP_EOL;
-    if ($transitions === []) {
-        echo '  （無轉移）' . PHP_EOL;
-    } else {
-        ksort($transitions);
-        foreach ($transitions as $transition => $count) {
-            echo '  ' . $transition . '：' . $count . PHP_EOL;
-        }
-    }
+    fwrite(STDERR, '[recompute_gis] 重算失敗：' . $e->getMessage() . PHP_EOL);
+    exit(1);
 }

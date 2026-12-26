@@ -2,7 +2,8 @@
 declare(strict_types=1);
 
 /**
- * 階段 5A／7B-2：月報（8365／8368／8369／8366）、年報（43488／43479）與高雄港（100783）、基隆港（73218）碼頭設施官方直連自動下載與匯入。
+ * 階段 5A／7B-2／8C-1：月報（8365／8368／8369／8366）、年報（43488／43479／43490／43480／43489／157870）
+ * 與各港碼頭設施（100783／73218／8133／67140）官方直連自動下載與匯入。
  *
  * - 直接由 HTTP 網頁請求存取本檔一律回傳 HTTP 403。
  * - 僅供 CLI 直接執行，或由未來後台頁面定義 PORTDB_SYNC_INTERNAL 後 require 引入。
@@ -112,6 +113,60 @@ function monthly_open_data_sources(): array
             'required_headers' => ['碼頭類別', '碼頭區及編號', '長度', '深度', '裝卸機具', '後線土地使用情形'],
             'annual_fixed' => false,
         ],
+        '8133' => [
+            'source_name' => 'AUTO_MONTHLY:8133',
+            'label' => '8133 臺中港區碼頭設施',
+            'url' => 'https://tc.twport.com.tw/fapi/opendata?id=13535',
+            'raw_file' => '8133_taichung_berths.csv',
+            'expected_encoding' => 'UTF-8',
+            'required_headers' => ['碼頭區及編號', '碼頭類別', '長度', '深度', '裝卸機具', '後線土地使用情形', '設施'],
+            'annual_fixed' => false,
+        ],
+        '67140' => [
+            'source_name' => 'AUTO_MONTHLY:67140',
+            'label' => '67140 花蓮港區碼頭設施',
+            'url' => 'https://hl.twport.com.tw/fapi/opendata?id=13564&format=csv',
+            'raw_file' => '67140_hualien_berths.csv',
+            'expected_encoding' => 'UTF-8',
+            'required_headers' => ['碼頭名稱', '長度公尺', '設計深度公尺', '可靠泊水深公尺', '泊船噸位', '船舶加水設施', '岸水岸電設施', '地表水設施', '用途說明'],
+            'annual_fixed' => false,
+        ],
+        '43490' => [
+            'source_name' => 'AUTO_MONTHLY:43490',
+            'label' => '43490 臺北港門哨進出車輛（民國 114 年固定資源）',
+            'url' => 'https://www.twport.com.tw/fapi/opendata?id=15743&format=csv',
+            'raw_file' => '43490_tpe_gate_vehicles_114.csv',
+            'expected_encoding' => 'BIG5',
+            'required_headers' => ['月份', '進出', 'Total'],
+            'annual_fixed' => true,
+        ],
+        '43480' => [
+            'source_name' => 'AUTO_MONTHLY:43480',
+            'label' => '43480 臺中港門哨進出車輛（民國 114 年固定資源）',
+            'url' => 'https://www.twport.com.tw/fapi/opendata?id=15744&format=csv',
+            'raw_file' => '43480_taichung_gate_vehicles_114.csv',
+            'expected_encoding' => 'BIG5',
+            'required_headers' => ['月份', '進出', 'Total'],
+            'annual_fixed' => true,
+        ],
+        '43489' => [
+            'source_name' => 'AUTO_MONTHLY:43489',
+            'label' => '43489 花蓮港門哨進出車輛（民國 114 年固定資源）',
+            'url' => 'https://www.twport.com.tw/fapi/opendata?id=15740&format=csv',
+            'raw_file' => '43489_hualien_gate_vehicles_114.csv',
+            'expected_encoding' => 'BIG5',
+            'required_headers' => ['月份', '進出', 'Total'],
+            'annual_fixed' => true,
+        ],
+        '157870' => [
+            'source_name' => 'AUTO_MONTHLY:157870',
+            'label' => '157870 安平港門哨進出車輛（民國 114 年固定資源）',
+            'url' => 'https://www.twport.com.tw/fapi/opendata?id=15739&format=csv',
+            'raw_file' => '157870_anping_gate_vehicles_114.csv',
+            'expected_encoding' => 'BIG5',
+            'required_headers' => ['月份', '進出', 'Total'],
+            'annual_fixed' => true,
+        ],
     ];
 }
 
@@ -121,8 +176,9 @@ function monthly_open_data_raw_dir(): string
 }
 
 /**
- * 正規化月報／年報來源篩選清單（合法代號：8365／8368／8369／8366／43488／43479／100783／73218）。
- * - null 代表不篩選（執行全部 8 來源）。
+ * 正規化月報／年報來源篩選清單（合法代號：8365／8368／8369／8366／43488／43479／100783／73218／
+ * 8133／67140／43490／43480／43489／157870）。
+ * - null 代表不篩選（執行全部 14 來源）。
  * - 空陣列、空白代號或未支援代號一律拋出 InvalidArgumentException。
  *
  * @param array<int, mixed>|null $onlySources
@@ -289,7 +345,7 @@ function monthly_open_data_success_note(
 
     if ($sourceKey === '8366') {
         $parts[] = '郵輪旅客人次＝郵輪母港人次＋郵輪掛靠港人次（去空白／逗號轉整數）';
-        $parts[] = '僅 TWKHH／TWKEL；來源月數=' . (int) ($meta['source_months'] ?? 0) . '（2012-01～2026-10，2001-01～2011-12 維持 NULL）';
+        $parts[] = '7 個國際商港（TWKHH／TWKEL／TWTPE／TWTXG／TWHUN／TWSUO／TWAPG）；來源月數=' . (int) ($meta['source_months'] ?? 0) . '（2012-01～2026-10，2001-01～2011-12 維持 NULL）';
         $parts[] = '僅更新 cruise_passengers，不覆蓋其他欄位';
         $parts[] = '無既有月份列略過=' . (int) ($import['skipped_missing'] ?? 0);
     } elseif ($sourceKey === '43488') {
@@ -304,6 +360,36 @@ function monthly_open_data_success_note(
         $parts[] = '年度合計=' . number_format((int) ($meta['annual_total'] ?? 0)) . '（官方年度合計 9,639,316 校驗一致）';
         $parts[] = '略過年度合計列=' . (int) ($meta['skipped_total'] ?? 0);
         $parts[] = '月份明細列=' . (int) ($meta['target_rows'] ?? 0);
+    } elseif (in_array($sourceKey, ['43490', '43480', '43489', '157870'], true)) {
+        $gatePorts = ['43490' => 'TWTPE', '43480' => 'TWTXG', '43489' => 'TWHUN', '157870' => 'TWAPG'];
+        $parts[] = '年度固定資源（民國 114 年→stat_year=2025，僅 ' . $gatePorts[$sourceKey] . '）';
+        $parts[] = '合計欄=' . (string) ($meta['total_column'] ?? '');
+        $parts[] = '年度合計=' . number_format((int) ($meta['annual_total'] ?? 0)) . '（12 個月 In+Out 加總校驗一致）';
+        $parts[] = '略過年度合計列=' . (int) ($meta['skipped_total'] ?? 0);
+        $parts[] = '月份明細列=' . (int) ($meta['target_rows'] ?? 0);
+        $parts[] = '僅更新既有月份 gate_vehicles，保留既有 data_source';
+    } elseif ($sourceKey === '8133') {
+        $statusCounts = (array) ($meta['status_counts'] ?? []);
+        $parts[] = '碼頭類別封閉白名單映射（OPERATIONAL／NON_OPERATIONAL）';
+        $parts[] = '長度清洗 each／千分位、深度負值轉正與範圍取最小值=' . (int) ($meta['depth_range_count'] ?? 0);
+        $parts[] = '同碼重複列以序號後綴區隔=' . (int) ($meta['duplicate_disambiguated'] ?? 0);
+        $parts[] = '空白碼頭列略過=' . (int) ($meta['skipped_blank_rows'] ?? 0);
+        $parts[] = '清洗格數=' . (int) ($meta['cleaned_count'] ?? 0);
+        $parts[] = '狀態 ACTIVE=' . (int) ($statusCounts['ACTIVE'] ?? 0)
+            . '、MAINTENANCE=' . (int) ($statusCounts['MAINTENANCE'] ?? 0)
+            . '、CLOSED=' . (int) ($statusCounts['CLOSED'] ?? 0);
+        $parts[] = '保留既有示範碼頭列（不 DELETE）';
+    } elseif ($sourceKey === '67140') {
+        $statusCounts = (array) ($meta['status_counts'] ?? []);
+        $parts[] = '用途說明封閉白名單映射（OPERATIONAL／NON_OPERATIONAL）';
+        $parts[] = 'depth_m 採可靠泊水深公尺；噸位＝清洗後合計 ' . number_format((int) ($meta['tonnage_total'] ?? 0)) . '（schema 無噸位欄位，不寫入）';
+        $parts[] = '設施欄清洗格數=' . (int) ($meta['facility_cleaned_cells'] ?? 0)
+            . '、非白名單值=' . count((array) ($meta['facility_unknown'] ?? []));
+        $parts[] = '清洗格數=' . (int) ($meta['cleaned_count'] ?? 0);
+        $parts[] = '狀態 ACTIVE=' . (int) ($statusCounts['ACTIVE'] ?? 0)
+            . '、MAINTENANCE=' . (int) ($statusCounts['MAINTENANCE'] ?? 0)
+            . '、CLOSED=' . (int) ($statusCounts['CLOSED'] ?? 0);
+        $parts[] = '保留既有示範碼頭列（不 DELETE）';
     } elseif ($sourceKey === '100783') {
         $statusCounts = (array) ($meta['status_counts'] ?? []);
         $parts[] = '碼頭類別封閉對照表 STAGE4B2_CATEGORY_MAP';
@@ -344,7 +430,7 @@ function monthly_open_data_success_note(
  * @param PDO $pdo
  * @param bool $dryRun 只下載至暫存檔驗證並刪除，不覆蓋 raw、不寫 DB 與 sync_logs
  * @param array<string, array<string, mixed>>|null $sourceOverride 僅供 CLI 測試失敗防呆用，正式清單不變
- * @param array<int, mixed>|null $onlySources null 執行全部 8 來源；陣列可只篩選指定合法代號
+ * @param array<int, mixed>|null $onlySources null 執行全部 14 來源；陣列可只篩選指定合法代號
  * @return array<string, mixed>
  */
 function sync_monthly_open_data(PDO $pdo, bool $dryRun = false, ?array $sourceOverride = null, ?array $onlySources = null): array
@@ -545,9 +631,9 @@ function monthly_open_data_cli_main(array $argv = []): int
                 return 2;
             }
         } elseif ($argStr === '--help' || $argStr === '-h') {
-            echo '用法：php scripts/sync_monthly_open_data.php [--dry-run] [--sources=8365,8368,8369,8366,43488,43479,100783,73218]' . PHP_EOL;
+            echo '用法：php scripts/sync_monthly_open_data.php [--dry-run] [--sources=8365,8368,8369,8366,43488,43479,100783,73218,8133,67140,43490,43480,43489,157870]' . PHP_EOL;
             echo '  --dry-run      只下載至暫存檔驗證並刪除，不覆蓋 database/raw、不寫入 DB／sync_logs' . PHP_EOL;
-            echo '  --sources=清單 以逗號篩選來源（合法代號：8365、8368、8369、8366、43488、43479、100783、73218；未傳預設全部）' . PHP_EOL;
+            echo '  --sources=清單 以逗號篩選來源（合法代號：8365、8368、8369、8366、43488、43479、100783、73218、8133、67140、43490、43480、43489、157870；未傳預設全部）' . PHP_EOL;
             echo '  無參數         正式下載、驗證、原子替換 raw 並冪等匯入，逐來源寫入 sync_logs' . PHP_EOL;
             return 0;
         } else {

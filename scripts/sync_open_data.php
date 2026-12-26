@@ -137,8 +137,10 @@ function sync_fetch_open_meteo(float $lat, float $lng): array
 }
 
 /**
- * 同步 Open-Meteo 海氣象預報（TWKHH、TWKEL 外海取樣點）。
- * 失敗時不刪除或覆蓋本地既有資料，並將結果寫入 sync_logs。
+ * 同步 Open-Meteo 海氣象預報（動態讀取 ports 全 9 港）。
+ * - TWKHH／TWKEL 沿用近海外海取樣點，其餘港口使用 ports 表座標。
+ * - 請求間隔 300 毫秒（每港間 usleep(300000)）；單港失敗不中斷其他港口。
+ * - 失敗時不刪除或覆蓋本地既有資料，並將結果寫入 sync_logs。
  *
  * @return array{ok:bool, status:string, records_processed:int, error_message:?string}
  */
@@ -147,23 +149,50 @@ function sync_open_meteo_marine(PDO $pdo): array
     $startedAt = date('Y-m-d H:i:s');
     $sourceName = 'OPEN_METEO_MARINE';
 
-    // 岸邊座標可能落在陸地網格，改用近海外海取樣座標
-    $samplingPoints = [
+    // 岸邊座標可能落在陸地網格，TWKHH／TWKEL 沿用近海外海取樣座標；其餘港口使用 ports 座標
+    $samplingOverrides = [
         'TWKHH' => ['lat' => 22.58, 'lng' => 120.20],
         'TWKEL' => ['lat' => 25.18, 'lng' => 121.75],
     ];
 
-    $portIds = [];
+    $ports = [];
     $failures = [];
     $processedTotal = 0;
 
     try {
-        $stmt = $pdo->prepare('SELECT id, port_code FROM ports WHERE port_code IN (:khh, :kel)');
-        $stmt->bindValue(':khh', 'TWKHH', PDO::PARAM_STR);
-        $stmt->bindValue(':kel', 'TWKEL', PDO::PARAM_STR);
+        $stmt = $pdo->prepare('SELECT id, port_code, lat, lng FROM ports ORDER BY sort_order ASC, port_code ASC');
         $stmt->execute();
         foreach ($stmt->fetchAll() as $row) {
-            $portIds[(string) $row['port_code']] = (int) $row['id'];
+            $portCode = trim((string) ($row['port_code'] ?? ''));
+            if ($portCode === '') {
+                continue;
+            }
+            if (isset($samplingOverrides[$portCode])) {
+                $lat = (float) $samplingOverrides[$portCode]['lat'];
+                $lng = (float) $samplingOverrides[$portCode]['lng'];
+            } else {
+                if (
+                    !isset($row['lat'], $row['lng'])
+                    || $row['lat'] === null || $row['lng'] === null
+                    || $row['lat'] === '' || $row['lng'] === ''
+                    || !is_numeric($row['lat']) || !is_numeric($row['lng'])
+                ) {
+                    $failures[] = $portCode . '：ports 缺少有效座標';
+                    continue;
+                }
+                $lat = (float) $row['lat'];
+                $lng = (float) $row['lng'];
+            }
+            if (!is_finite($lat) || !is_finite($lng)) {
+                $failures[] = $portCode . '：ports 座標非有限數值';
+                continue;
+            }
+            $ports[] = [
+                'port_id' => (int) $row['id'],
+                'port_code' => $portCode,
+                'lat' => $lat,
+                'lng' => $lng,
+            ];
         }
     } catch (Throwable $e) {
         error_log('[port-db-system] 讀取港口清單失敗：' . $e->getMessage());
@@ -172,14 +201,18 @@ function sync_open_meteo_marine(PDO $pdo): array
         return ['ok' => false, 'status' => 'FAILED', 'records_processed' => 0, 'error_message' => $message];
     }
 
-    foreach ($samplingPoints as $portCode => $point) {
-        if (!isset($portIds[$portCode])) {
-            $failures[] = $portCode . '：資料庫找不到此港口代碼';
-            continue;
+    $requestCount = 0;
+    foreach ($ports as $port) {
+        // 每港間隔 300 毫秒，節制外部 API 請求
+        if ($requestCount > 0) {
+            usleep(300000);
         }
-        $portId = $portIds[$portCode];
+        $requestCount++;
 
-        $fetch = sync_fetch_open_meteo($point['lat'], $point['lng']);
+        $portCode = $port['port_code'];
+        $portId = $port['port_id'];
+
+        $fetch = sync_fetch_open_meteo($port['lat'], $port['lng']);
         if (!$fetch['ok']) {
             $failures[] = $portCode . '：' . (string) ($fetch['error'] ?? '未知錯誤');
             continue;
@@ -635,19 +668,22 @@ function import_csv_file(PDO $pdo, string $targetType, string $filePath): array
 }
 
 /**
- * 港務動態 XML 來源定義（8157 / 16826 / 16826_in / 17017 / 17018）。
+ * 港務動態 XML 來源定義。
+ * - 既有雙港來源：8157／16826／16826_in（KHH）、17017／17018（KEL）。
+ * - 階段 8C-1 新增 7 港 × type 5／6／7 共 21 來源（key：{port}_t{5|6|7}）。
  *
- * @return array<string, array{source_id:string, port_code:string, xml_port:string, url:string, raw_file:string}>
+ * @return array<string, array{source_id:string, port_code:string, xml_port:string, url:string, raw_file:string, type:int}>
  */
 function twport_xml_sources(): array
 {
-    return [
+    $sources = [
         '8157' => [
             'source_id' => 'TWPORT_8157',
             'port_code' => 'TWKHH',
             'xml_port' => 'KHH',
             'url' => 'https://tpnet.twport.com.tw/IFAWeb/Reports/OpenData/GetOpenData?port=KHH&type=5',
             'raw_file' => '8157_khh_forecast.xml',
+            'type' => 5,
         ],
         '16826' => [
             'source_id' => 'TWPORT_16826',
@@ -655,6 +691,7 @@ function twport_xml_sources(): array
             'xml_port' => 'KHH',
             'url' => 'https://tpnet.twport.com.tw/IFAWeb/Reports/OpenData/GetOpenData?port=KHH&type=7',
             'raw_file' => '16826_khh_recent24h.xml',
+            'type' => 7,
         ],
         '16826_in' => [
             'source_id' => 'TWPORT_16826_IN',
@@ -662,6 +699,7 @@ function twport_xml_sources(): array
             'xml_port' => 'KHH',
             'url' => 'https://tpnet.twport.com.tw/IFAWeb/Reports/OpenData/GetOpenData?port=KHH&type=6',
             'raw_file' => 'twport_16826_in_khh.xml',
+            'type' => 6,
         ],
         '17017' => [
             'source_id' => 'TWPORT_17017',
@@ -669,6 +707,7 @@ function twport_xml_sources(): array
             'xml_port' => 'KEL',
             'url' => 'https://tpnet.twport.com.tw/IFAWeb/Reports/OpenData/GetOpenData?port=KEL&type=7',
             'raw_file' => '17017_kel_recent24h.xml',
+            'type' => 7,
         ],
         '17018' => [
             'source_id' => 'TWPORT_17018',
@@ -676,8 +715,42 @@ function twport_xml_sources(): array
             'xml_port' => 'KEL',
             'url' => 'https://tpnet.twport.com.tw/IFAWeb/Reports/OpenData/GetOpenData?port=KEL&type=6',
             'raw_file' => 'twport_17018_kel.xml',
+            'type' => 6,
         ],
     ];
+
+    $newPorts = [
+        'tpe' => ['TWTPE', 'TPE'],
+        'txg' => ['TWTXG', 'TXG'],
+        'hun' => ['TWHUN', 'HUN'],
+        'suo' => ['TWSUO', 'SUO'],
+        'apg' => ['TWAPG', 'APG'],
+        'put' => ['TWBDA', 'PUT'],
+        'mzg' => ['TWMZG', 'MZG'],
+    ];
+    foreach ($newPorts as $keyPrefix => [$portCode, $xmlPort]) {
+        foreach ([5, 6, 7] as $type) {
+            $suffix = '_t' . $type;
+            $sources[$keyPrefix . $suffix] = [
+                'source_id' => 'TWPORT_' . strtoupper($keyPrefix) . '_T' . $type,
+                'port_code' => $portCode,
+                'xml_port' => $xmlPort,
+                'url' => 'https://tpnet.twport.com.tw/IFAWeb/Reports/OpenData/GetOpenData?port=' . $xmlPort . '&type=' . $type,
+                'raw_file' => 'twport_' . $keyPrefix . $suffix . '.xml',
+                'type' => $type,
+            ];
+        }
+    }
+
+    return $sources;
+}
+
+/**
+ * 是否為階段 8C-1 新增之 7 港 tpnet 來源（{port}_t5／t6／t7）。
+ */
+function twport_is_new_source_key(string $sourceKey): bool
+{
+    return preg_match('/^(?:tpe|txg|hun|suo|apg|put|mzg)_t[567]$/', $sourceKey) === 1;
 }
 
 /**
@@ -714,7 +787,7 @@ function twport_detect_waf_response(string $body): ?string
 }
 
 /**
- * 正規化港務 XML 來源篩選清單（合法代號：8157／16826／16826_in／17017／17018）。
+ * 正規化港務 XML 來源篩選清單（合法代號：8157／16826／16826_in／17017／17018 與 7 港 tpe_t5…mzg_t7）。
  * - null 代表不篩選（執行全部來源）。
  * - 空陣列、空白代號或未支援代號一律拋出 InvalidArgumentException。
  *
@@ -971,11 +1044,12 @@ function twport_status_map(): array
  * 依來源別取得封閉 STATUS 對照表。
  * - 16826_in（type=6 實際進港／移泊）：進港→ARRIVAL/COMPLETED、移泊→SHIFT/COMPLETED。
  * - 17018（基隆進港預報）：比照 8157 進港預報，進港→ARRIVAL/FORECAST、移泊→SHIFT/FORECAST。
- * - 其餘來源沿用 twport_status_map()。
+ * - 新增 7 港來源依 type：type=5 進港／移泊預報；type=6 進港／移泊實際完成；type=7 出港實際完成。
+ * - 其餘既有來源沿用 twport_status_map()。
  *
  * @return array<string, array{move_type:string, status:string}>
  */
-function twport_status_map_for_source(string $sourceKey): array
+function twport_status_map_for_source(string $sourceKey, int $type = 0): array
 {
     if ($sourceKey === '16826_in') {
         return [
@@ -988,6 +1062,25 @@ function twport_status_map_for_source(string $sourceKey): array
             '進港' => ['move_type' => 'ARRIVAL', 'status' => 'FORECAST'],
             '移泊' => ['move_type' => 'SHIFT', 'status' => 'FORECAST'],
         ];
+    }
+    if (twport_is_new_source_key($sourceKey)) {
+        if ($type === 5) {
+            return [
+                '進港' => ['move_type' => 'ARRIVAL', 'status' => 'FORECAST'],
+                '移泊' => ['move_type' => 'SHIFT', 'status' => 'FORECAST'],
+            ];
+        }
+        if ($type === 6) {
+            return [
+                '進港' => ['move_type' => 'ARRIVAL', 'status' => 'COMPLETED'],
+                '移泊' => ['move_type' => 'SHIFT', 'status' => 'COMPLETED'],
+            ];
+        }
+        if ($type === 7) {
+            return [
+                '出港' => ['move_type' => 'DEPARTURE', 'status' => 'COMPLETED'],
+            ];
+        }
     }
     return twport_status_map();
 }
@@ -1057,10 +1150,59 @@ function twport_zh_berth_code(int $number): ?string
 }
 
 /**
+ * 整數轉中文數字（1～99，用於花蓮港「一號碼頭」～「二十五號碼頭」）。
+ */
+function twport_zh_number(int $number): ?string
+{
+    if ($number < 1 || $number > 99) {
+        return null;
+    }
+    $digits = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+    if ($number < 10) {
+        return $digits[$number];
+    }
+    $tens = intdiv($number, 10);
+    $ones = $number % 10;
+    $prefix = $tens === 1 ? '' : $digits[$tens];
+    return $prefix . '十' . ($ones > 0 ? $digits[$ones] : '');
+}
+
+/**
+ * 碼頭名稱保守正規化：全形轉半形、去空白、統一同為半形 # 與大寫。
+ */
+function twport_normalize_berth_label(string $value): string
+{
+    $v = trim($value);
+    if ($v === '') {
+        return '';
+    }
+    $map = [
+        '＃' => '#', '　' => '', ' ' => '', "\t" => '', "\n" => '', "\r" => '',
+        '０' => '0', '１' => '1', '２' => '2', '３' => '3', '４' => '4',
+        '５' => '5', '６' => '6', '７' => '7', '８' => '8', '９' => '9',
+        'Ａ' => 'A', 'Ｂ' => 'B', 'Ｃ' => 'C', 'Ｄ' => 'D', 'Ｅ' => 'E',
+        'Ｆ' => 'F', 'Ｇ' => 'G', 'Ｈ' => 'H', 'Ｉ' => 'I', 'Ｊ' => 'J',
+        'Ｋ' => 'K', 'Ｌ' => 'L', 'Ｍ' => 'M', 'Ｎ' => 'N', 'Ｏ' => 'O',
+        'Ｐ' => 'P', 'Ｑ' => 'Q', 'Ｒ' => 'R', 'Ｓ' => 'S', 'Ｔ' => 'T',
+        'Ｕ' => 'U', 'Ｖ' => 'V', 'Ｗ' => 'W', 'Ｘ' => 'X', 'Ｙ' => 'Y', 'Ｚ' => 'Z',
+        'ａ' => 'a', 'ｂ' => 'b', 'ｃ' => 'c', 'ｄ' => 'd', 'ｅ' => 'e',
+        'ｆ' => 'f', 'ｇ' => 'g', 'ｈ' => 'h', 'ｉ' => 'i', 'ｊ' => 'j',
+        'ｋ' => 'k', 'ｌ' => 'l', 'ｍ' => 'm', 'ｎ' => 'n', 'ｏ' => 'o',
+        'ｐ' => 'p', 'ｑ' => 'q', 'ｒ' => 'r', 'ｓ' => 's', 'ｔ' => 't',
+        'ｕ' => 'u', 'ｖ' => 'v', 'ｗ' => 'w', 'ｘ' => 'x', 'ｙ' => 'y', 'ｚ' => 'z',
+    ];
+    $v = strtr($v, $map);
+    return strtoupper($v);
+}
+
+/**
  * 可審計、寧嚴勿寬的碼頭比對（限同 port_id）。
  * 規則：完全符合；KHH「#N(號)碼頭」轉中文碼唯一命中；KHH「S{n}貨櫃碼頭」正規化 S{n}碼頭唯一命中；
  * KEL「東08／西06／西12B」正規化為 73218 官方碼「東岸區#8／西岸區#6／西岸區#12B」唯一命中。
- * 其餘（水域、浮筒、修造船廠、KEL 既有示範碼頭 KEL-01～06 等）一律不回傳命中（berth_id = NULL）。
+ * TXG／HUN（階段 8C-1）：以 8133／67140 官方碼為準，僅做保守正規化（去空白／全形轉半形／
+ * HUN 阿拉伯數字轉中文「N號碼頭」）且必須唯一命中。
+ * 其餘港口（TPE／SUO／APG／PUT／MZG）與水域、浮筒、修造船廠、KEL 既有示範碼頭 KEL-01～06 等，
+ * 一律不回傳命中（berth_id = NULL）。
  *
  * @param array<int, array<int, array{id:int, code:string, name:string}>> $berthsByPort
  * @return array{berth_id:?int, rule:string}
@@ -1077,6 +1219,9 @@ function twport_match_berth(
     if ($name === '' && trim($wharfCode) === '') {
         return ['berth_id' => null, 'rule' => '空白碼頭名稱'];
     }
+    if (!in_array($portCode, ['KHH', 'KEL', 'TXG', 'HUN'], true)) {
+        return ['berth_id' => null, 'rule' => '此港口不進行碼頭比對'];
+    }
 
     if ($name !== '') {
         $exactHits = [];
@@ -1087,6 +1232,9 @@ function twport_match_berth(
         }
         if (count($exactHits) === 1) {
             return ['berth_id' => (int) $exactHits[0]['id'], 'rule' => '完全符合'];
+        }
+        if (count($exactHits) > 1) {
+            return ['berth_id' => null, 'rule' => '完全符合但多筆命中，不猜測'];
         }
     }
 
@@ -1146,6 +1294,80 @@ function twport_match_berth(
         }
     }
 
+    if ($portCode === 'TXG' && $name !== '') {
+        $normalized = twport_normalize_berth_label($name);
+        if ($normalized !== '') {
+            $hits = [];
+            foreach ($berths as $berth) {
+                if (twport_normalize_berth_label($berth['code']) === $normalized
+                    || twport_normalize_berth_label($berth['name']) === $normalized) {
+                    $hits[] = $berth;
+                }
+            }
+            if (count($hits) === 1) {
+                return ['berth_id' => (int) $hits[0]['id'], 'rule' => 'TXG 正規化唯一命中→' . $hits[0]['code']];
+            }
+            if (count($hits) > 1) {
+                return ['berth_id' => null, 'rule' => 'TXG 正規化多筆命中，不猜測'];
+            }
+
+            // 保守對照 8133 官方碼：只接受「N號碼頭／NA號碼頭／西N碼頭」結尾精準對應且唯一命中。
+            $suffixPattern = null;
+            if (preg_match('/^#?(\d+)([A-Z]?)號碼頭$/u', $normalized, $m) === 1) {
+                $suffixPattern = '/#' . (int) $m[1] . preg_quote($m[2], '/') . '$/u';
+            } elseif (preg_match('/^西([一二三四五六七八九十]+)號?碼頭$/u', $normalized, $m) === 1) {
+                $suffixPattern = '/西' . preg_quote($m[1], '/') . '$/u';
+            }
+            if ($suffixPattern !== null) {
+                $hits = [];
+                foreach ($berths as $berth) {
+                    $codeNorm = twport_normalize_berth_label($berth['code']);
+                    if ($codeNorm !== '' && preg_match($suffixPattern, $codeNorm) === 1) {
+                        $hits[] = $berth;
+                    }
+                }
+                if (count($hits) === 1) {
+                    return ['berth_id' => (int) $hits[0]['id'], 'rule' => 'TXG 碼尾正規化唯一命中→' . $hits[0]['code']];
+                }
+                if (count($hits) > 1) {
+                    return ['berth_id' => null, 'rule' => 'TXG 碼尾正規化多筆命中，不猜測'];
+                }
+            }
+        }
+        return ['berth_id' => null, 'rule' => 'TXG 無精準命中'];
+    }
+
+    if ($portCode === 'HUN' && $name !== '') {
+        $normalized = twport_normalize_berth_label($name);
+        $candidates = [];
+        if ($normalized !== '') {
+            $candidates[] = $normalized;
+        }
+        if (preg_match('/^#?(\d{1,2})號?碼頭$/u', $normalized, $m) === 1) {
+            $zh = twport_zh_number((int) $m[1]);
+            if ($zh !== null) {
+                $candidates[] = twport_normalize_berth_label($zh . '號碼頭');
+            }
+        }
+        $candidates = array_values(array_unique(array_filter($candidates, static fn (string $v): bool => $v !== '')));
+        foreach ($candidates as $candidate) {
+            $hits = [];
+            foreach ($berths as $berth) {
+                if (twport_normalize_berth_label($berth['code']) === $candidate
+                    || twport_normalize_berth_label($berth['name']) === $candidate) {
+                    $hits[] = $berth;
+                }
+            }
+            if (count($hits) === 1) {
+                return ['berth_id' => (int) $hits[0]['id'], 'rule' => 'HUN 正規化唯一命中→' . $hits[0]['code']];
+            }
+            if (count($hits) > 1) {
+                return ['berth_id' => null, 'rule' => 'HUN 正規化多筆命中，不猜測'];
+            }
+        }
+        return ['berth_id' => null, 'rule' => 'HUN 無精準命中'];
+    }
+
     return ['berth_id' => null, 'rule' => '無精準命中'];
 }
 
@@ -1180,7 +1402,8 @@ function twport_prepare_source(array $ships, array $sourceDef, string $sourceKey
         return ['ok' => false, 'error' => '資料庫 ports 找不到港口代碼 ' . $portCode . '。'];
     }
     $portId = (int) $portMap[$portCode];
-    $statusMap = twport_status_map_for_source($sourceKey);
+    $sourceType = (int) ($sourceDef['type'] ?? 0);
+    $statusMap = twport_status_map_for_source($sourceKey, $sourceType);
     $warnings = [];
     $unmatchedWharfs = [];
     $rows = [];
@@ -1212,7 +1435,7 @@ function twport_prepare_source(array $ships, array $sourceDef, string $sourceKey
             }
         }
 
-        if ($sourceKey === '16826_in') {
+        if ($sourceKey === '16826_in' || (twport_is_new_source_key($sourceKey) && $sourceType === 6)) {
             $scheduledTime = $parsedTimes['ETA_DT'];
             $actualTime = $parsedTimes['ACT_PORT_DT'];
         } elseif ($moveType === 'DEPARTURE') {
@@ -1287,6 +1510,8 @@ function twport_prepare_source(array $ships, array $sourceDef, string $sourceKey
             $keyPrefix = 'TWPORT_16826_IN';
         } elseif ($sourceKey === '17018') {
             $keyPrefix = 'TWPORT_17018';
+        } elseif (twport_is_new_source_key($sourceKey)) {
+            $keyPrefix = $sourceDef['source_id'];
         }
         $baseKey = $keyPrefix . ':' . $portTag . ':' . $moveType . ':' . $visaPart;
 
@@ -1369,11 +1594,32 @@ function twport_prepare_source(array $ships, array $sourceDef, string $sourceKey
 }
 
 /**
- * 同步 8157／16826／16826_in／17017／17018 港務動態 XML 至 vessels 與 vessel_movements（冪等 Upsert）。
- * - $mode = 'local'：讀取 database/raw/ 五份 XML。
- * - $mode = 'live'：以 cURL 即時抓取五個官方 API（保留 SSL 驗證），成功後原子更新 raw。
+ * 判斷 XML 是否僅含 1 筆全空 SHIP（港務 OpenData 對尚無資料端點回傳的 EMPTY_PLACEHOLDER）。
+ *
+ * @param array<int, array<string, string>> $ships
+ */
+function twport_is_empty_placeholder(array $ships): bool
+{
+    if (count($ships) !== 1) {
+        return false;
+    }
+    foreach ($ships[0] as $value) {
+        if (trim((string) $value) !== '') {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * 同步港務動態 XML（既有雙港 5 來源＋階段 8C-1 新增 7 港 × type 5／6／7 共 21 來源）至
+ * vessels 與 vessel_movements（冪等 Upsert）。
+ * - $mode = 'local'：讀取 database/raw/ 各來源 XML。
+ * - $mode = 'live'：以 cURL 即時抓取官方 API（保留 SSL 驗證），成功後原子更新 raw；
+ *   單一全空 placeholder 視為 EMPTY_PLACEHOLDER 成功 0 筆，不寫 raw、不寫 DB。
  * - $dryRun = true：只讀解析與試算，不寫入 DB 與 sync_logs。
- * - $onlySources = null：執行全部 5 來源；陣列可只篩選指定合法代號（8157／16826／16826_in／17017／17018）。
+ * - $onlySources = null：執行全部來源；陣列可只篩選指定合法代號（8157／16826／16826_in／17017／17018，
+ *   以及 tpe_t5…mzg_t7 共 21 個新來源代號）。
  * 單一來源失敗不影響其他來源，失敗來源記錄 sync_logs FAILED，且不刪除／覆蓋既有資料。
  *
  * @param array<int, mixed>|null $onlySources
@@ -1531,6 +1777,8 @@ function sync_twport_xml(PDO $pdo, string $mode = 'live', bool $dryRun = false, 
             }
         } else {
             $fetch = twport_fetch_xml($sourceDef['url']);
+            // 節制政府端請求：即時來源每次抓取後間隔 250ms。
+            usleep(250000);
             if (!$fetch['ok']) {
                 $failSource((string) ($fetch['error'] ?? '港務 OpenData API 抓取失敗'));
                 continue;
@@ -1544,6 +1792,30 @@ function sync_twport_xml(PDO $pdo, string $mode = 'live', bool $dryRun = false, 
             continue;
         }
         $result['encoding_detected'] = $parsed['encoding'];
+
+        // 新增 7 港來源若僅回傳 1 筆全空 SHIP，視為 EMPTY_PLACEHOLDER：SUCCESS 0 筆，不寫 raw、不寫 DB。
+        if (twport_is_new_source_key($sourceKey) && twport_is_empty_placeholder($parsed['ships'])) {
+            $placeholderSummary = '來源=' . $sourceDef['source_id']
+                . '；端點僅回傳 1 筆全空 SHIP（EMPTY_PLACEHOLDER），視為成功 0 筆；'
+                . '未寫入 vessel_movements、未覆蓋 raw；港口=' . $sourceDef['port_code'];
+            $result['status'] = 'SUCCESS';
+            $result['records_processed'] = 0;
+            $result['summary'] = $placeholderSummary;
+            $result['error_message'] = $placeholderSummary;
+            if (!$dryRun) {
+                sync_log_write(
+                    $pdo,
+                    $sourceName,
+                    'SUCCESS',
+                    0,
+                    $result['encoding_detected'] !== null ? (string) $result['encoding_detected'] : null,
+                    $placeholderSummary,
+                    $sourceStartedAt
+                );
+            }
+            $sourceResults[] = $result;
+            continue;
+        }
 
         $prepared = twport_prepare_source($parsed['ships'], $sourceDef, $sourceKey, $portMap, $berthsByPort);
         if (!$prepared['ok']) {

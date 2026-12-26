@@ -8,8 +8,10 @@ declare(strict_types=1);
  * - 支援 --dry-run：只做解析、檢核與預計筆數輸出，不寫入任何資料表與 sync_logs。
  * - 僅修改 port_monthly_stats、berths 與 sync_logs。
  * - 保留既有 berths 示範列（不執行 DELETE），真實碼頭以 ON DUPLICATE KEY UPDATE 冪等寫入。
- * - 階段 5A 共用函式支援 8365／8368／8369／43488／100783／73218。
- * - 不處理 8157 / 16826 / 17017 XML、42759、43490。
+ * - 階段 5A 共用函式支援 8365／8368／8369／8366／43488／43479／100783／73218。
+ * - 階段 8C-1 擴充：7 個國際商港月報、8366 七港郵輪、8133（臺中港碼頭）、67140（花蓮港碼頭）、
+ *   新門哨年報 43490（TWTPE）／43480（TWTXG）／43489（TWHUN）／157870（TWAPG）。
+ * - 不處理 8157 / 16826 / 17017 等 XML、42759。
  */
 
 date_default_timezone_set('Asia/Taipei');
@@ -34,12 +36,16 @@ require_once __DIR__ . '/../includes/db.php';
 const STAGE4B2_RAW_DIR = __DIR__ . '/../database/raw';
 
 /**
- * 僅匯入目前 ports 表已存在的港口；「國際商港」為彙總列，不放進此對照表。
- * 「高雄港」→ TWKHH、「基隆港」→ TWKEL。
+ * 月報「港口別」對照至系統港口代碼（7 個國際商港）；「國際商港」為彙總列，不放進此對照表。
  */
 const STAGE4B2_PORT_NAME_TO_CODE = [
     '高雄港' => 'TWKHH',
     '基隆港' => 'TWKEL',
+    '臺中港' => 'TWTXG',
+    '花蓮港' => 'TWHUN',
+    '臺北港' => 'TWTPE',
+    '蘇澳港' => 'TWSUO',
+    '安平港' => 'TWAPG',
 ];
 
 /**
@@ -88,6 +94,53 @@ const STAGE5_73218_CATEGORY_MAP = [
     '港勤碼頭' => 'NON_OPERATIONAL',
     '軍方碼頭' => 'NON_OPERATIONAL',
     '海巡署使用' => 'NON_OPERATIONAL',
+];
+
+/**
+ * 8133 臺中港「碼頭類別」→ berths.category 封閉白名單對照表（23 種非空白類別）。
+ * 未列於表中者一律拋出例外，不靜默猜測。
+ */
+const STAGE5_8133_CATEGORY_MAP = [
+    '散雜貨碼頭' => 'OPERATIONAL',
+    '散雜貨碼頭-未興建碼頭' => 'NON_OPERATIONAL',
+    '散雜貨碼頭(煤炭)' => 'OPERATIONAL',
+    '散雜貨碼頭(雜貨)' => 'OPERATIONAL',
+    '散雜貨碼頭(砂石)' => 'OPERATIONAL',
+    '化學品碼頭' => 'OPERATIONAL',
+    '化學品兼油品碼頭' => 'OPERATIONAL',
+    '化學品兼散雜貨碼頭' => 'OPERATIONAL',
+    '液體貨碼頭' => 'OPERATIONAL',
+    '水泥碼頭' => 'OPERATIONAL',
+    '貨櫃碼頭' => 'OPERATIONAL',
+    '貨櫃碼頭-暫作為散雜貨碼頭' => 'OPERATIONAL',
+    '暫作為散雜貨碼頭' => 'OPERATIONAL',
+    '穀類碼頭' => 'OPERATIONAL',
+    '客貨碼頭' => 'OPERATIONAL',
+    '重件兼貨櫃碼頭' => 'OPERATIONAL',
+    '重件兼散雜貨碼頭' => 'OPERATIONAL',
+    '重件兼雜貨碼頭' => 'OPERATIONAL',
+    '大宗散雜貨碼頭' => 'OPERATIONAL',
+    'LNG碼頭' => 'OPERATIONAL',
+    '工作船碼頭' => 'NON_OPERATIONAL',
+    '公務浮動碼頭' => 'NON_OPERATIONAL',
+    '遊艇碼頭(興建中)' => 'NON_OPERATIONAL',
+];
+
+/**
+ * 67140 花蓮港「用途說明」→ berths.category 封閉白名單對照表（10 類）。
+ * 未列於表中者一律拋出例外，不靜默猜測。
+ */
+const STAGE5_67140_CATEGORY_MAP = [
+    '公務碼頭' => 'NON_OPERATIONAL',
+    '客運、散雜貨碼頭' => 'OPERATIONAL',
+    '砂石專業碼頭' => 'OPERATIONAL',
+    '散雜貨碼頭' => 'OPERATIONAL',
+    '調度碼頭' => 'OPERATIONAL',
+    '亞泥專用碼頭' => 'OPERATIONAL',
+    '客運、散雜貨碼頭暨船修特定碼頭' => 'OPERATIONAL',
+    '專業碼頭' => 'OPERATIONAL',
+    '中鋼專用碼頭' => 'OPERATIONAL',
+    '客運碼頭' => 'OPERATIONAL',
 ];
 
 function stage4b2_out(string $line = ''): void
@@ -667,8 +720,8 @@ function stage5_parse_gate_csv_path(
 }
 
 /**
- * 階段 7B-2：解析 8366 郵輪旅客人次月報（UTF-8 BOM、寬表、民國年月）。
- * - 只讀取 TWKHH（高雄港）與 TWKEL（基隆港）的郵輪母港人次＋郵輪掛靠港人次。
+ * 階段 7B-2／8C-1：解析 8366 郵輪旅客人次月報（UTF-8 BOM、寬表、民國年月）。
+ * - 讀取 7 個國際商港（高雄／基隆／臺中／花蓮／蘇澳／臺北／安平）的郵輪母港人次＋郵輪掛靠港人次。
  * - 一律依表頭欄名動態定位，不使用固定欄索引。
  *
  * @param array<string,int> $portIdByCode
@@ -676,23 +729,30 @@ function stage5_parse_gate_csv_path(
  */
 function stage5_parse_cruise_8366_path(string $path, array $portIdByCode): array
 {
-    $csv = stage4b2_read_csv($path);
-    stage4b2_assert_headers(
-        $csv['headers'],
-        ['年月', '高雄港郵輪母港人次', '高雄港郵輪掛靠港人次', '基隆港郵輪母港人次', '基隆港郵輪掛靠港人次'],
-        '8366'
-    );
-    $colYm = stage5_find_header_column($csv['headers'], '年月', '8366');
-    $columnMap = [
-        'TWKHH' => [
-            'mother' => stage5_find_header_column($csv['headers'], '高雄港郵輪母港人次', '8366'),
-            'call' => stage5_find_header_column($csv['headers'], '高雄港郵輪掛靠港人次', '8366'),
-        ],
-        'TWKEL' => [
-            'mother' => stage5_find_header_column($csv['headers'], '基隆港郵輪母港人次', '8366'),
-            'call' => stage5_find_header_column($csv['headers'], '基隆港郵輪掛靠港人次', '8366'),
-        ],
+    $portNameByCode = [
+        'TWKHH' => '高雄港',
+        'TWKEL' => '基隆港',
+        'TWTXG' => '臺中港',
+        'TWHUN' => '花蓮港',
+        'TWSUO' => '蘇澳港',
+        'TWTPE' => '臺北港',
+        'TWAPG' => '安平港',
     ];
+    $requiredColumns = ['年月'];
+    foreach ($portNameByCode as $portName) {
+        $requiredColumns[] = $portName . '郵輪母港人次';
+        $requiredColumns[] = $portName . '郵輪掛靠港人次';
+    }
+    $csv = stage4b2_read_csv($path);
+    stage4b2_assert_headers($csv['headers'], $requiredColumns, '8366');
+    $colYm = stage5_find_header_column($csv['headers'], '年月', '8366');
+    $columnMap = [];
+    foreach ($portNameByCode as $portCode => $portName) {
+        $columnMap[$portCode] = [
+            'mother' => stage5_find_header_column($csv['headers'], $portName . '郵輪母港人次', '8366'),
+            'call' => stage5_find_header_column($csv['headers'], $portName . '郵輪掛靠港人次', '8366'),
+        ];
+    }
     foreach (array_keys($columnMap) as $portCode) {
         if (!isset($portIdByCode[$portCode])) {
             throw new RuntimeException('ports 表缺少必要港口代碼：' . $portCode);
@@ -746,6 +806,7 @@ function stage5_parse_cruise_8366_path(string $path, array $portIdByCode): array
             'skipped_by_port' => [],
             'source_months' => count($seenMonths),
             'formula' => '郵輪母港人次＋郵輪掛靠港人次',
+            'ports' => array_keys($portNameByCode),
         ],
     ];
 }
@@ -776,7 +837,384 @@ function stage5_compose_data_source(string $oldSource, string $sourceKey): strin
 }
 
 /**
- * 階段 5A／7B-2 共用：解析通過下載驗證的月報／碼頭原始檔為清洗後列（不寫入 DB）。
+ * 依類別／用途文字判定碼頭狀態（階段 8C-1 8133／67140 共用）。
+ *
+ * @return array{0:string,1:string} [status, reason]
+ */
+function stage5_berth_status_from_label(string $label): array
+{
+    $n = trim($label);
+    if ($n === '') {
+        return ['ACTIVE', ''];
+    }
+    if (preg_match('/(未興建|尚未營運|封閉|停用|關閉)/u', $n) === 1) {
+        return ['CLOSED', '類別／用途含「未興建／尚未營運／封閉／停用／關閉」'];
+    }
+    if (preg_match('/(興建中|施工中|改建中|整建中)/u', $n) === 1) {
+        return ['MAINTENANCE', '類別／用途含「興建中／施工中／改建中／整建中」'];
+    }
+    return ['ACTIVE', ''];
+}
+
+/**
+ * 8133 長度欄：容許「N each」、千分位逗號與小數，其餘非數字轉 NULL。
+ *
+ * @return array{0:?string,1:?string} [清洗後值, 清洗原因（NULL 代表未清洗）]
+ */
+function stage5_parse_8133_length(string $raw): array
+{
+    $orig = trim($raw);
+    if ($orig === '') {
+        return [null, '空白'];
+    }
+    $v = preg_replace('/\s*each\s*$/iu', '', $orig) ?? $orig;
+    $v = preg_replace('/[\s,，]+/u', '', $v) ?? $v;
+    if (preg_match('/^\d+(?:\.\d+)?$/', $v) !== 1) {
+        return [null, '非數字（' . $orig . '）'];
+    }
+    return stage4b2_clean_measure($v, 99999.99);
+}
+
+/**
+ * 8133 深度欄：負值轉正、範圍字串（例 -5~-9、-3.5~-4.5）取最小值，其餘非數字轉 NULL。
+ *
+ * @return array{0:?string,1:?string,2:bool} [清洗後值, 清洗原因（NULL 代表未清洗）, 是否為範圍字串]
+ */
+function stage5_parse_8133_depth(string $raw): array
+{
+    $orig = trim($raw);
+    if ($orig === '') {
+        return [null, '空白', false];
+    }
+    $v = str_replace(['～', '~', '－', '−'], ['~', '~', '-', '-'], $orig);
+    $isRange = str_contains($v, '~');
+    $parts = explode('~', $v);
+    $numbers = [];
+    foreach ($parts as $part) {
+        $part = trim($part);
+        $part = ltrim($part, '-');
+        $part = trim($part);
+        if ($part === '' || preg_match('/^\d+(?:\.\d+)?$/', $part) !== 1) {
+            return [null, '非數字（' . $orig . '）', $isRange];
+        }
+        $numbers[] = (float) $part;
+    }
+    if ($numbers === []) {
+        return [null, '空白', $isRange];
+    }
+    $min = min($numbers);
+    if ($min <= 0) {
+        return [null, '<=0（' . $orig . '）', $isRange];
+    }
+    if ($min > 999.99) {
+        return [null, '超出欄位上限（' . $orig . '）', $isRange];
+    }
+    return [number_format($min, 2, '.', ''), null, $isRange];
+}
+
+/**
+ * 67140 數值欄清洗：去除千分位逗號與空白後轉非負數值；空白或非數字轉 NULL。
+ *
+ * @return array{0:?string,1:?string} [清洗後值, 清洗原因（NULL 代表原值直接有效）]
+ */
+function stage5_parse_67140_measure(string $raw, float $max): array
+{
+    $orig = trim($raw);
+    if ($orig === '') {
+        return [null, '空白'];
+    }
+    $v = preg_replace('/[\s,，]+/u', '', $orig) ?? $orig;
+    if ($v !== $orig) {
+        if (preg_match('/^\d+(?:\.\d+)?$/', $v) !== 1) {
+            return [null, '非數字（' . $orig . '）'];
+        }
+        [$value, $reason] = stage4b2_clean_measure($v, $max);
+        return [$value, $reason === null ? '已去除千分位／空白（' . $orig . '→' . $v . '）' : $reason];
+    }
+    return stage4b2_clean_measure($orig, $max);
+}
+
+/**
+ * 67140 設施欄位保守清洗：正規化全形空白／逗號與 220V 大小寫，回傳清洗後字串與是否變更。
+ *
+ * @return array{0:string,1:bool}
+ */
+function stage5_clean_67140_facility(string $raw): array
+{
+    $orig = trim($raw);
+    $v = str_replace(["\xC2\xA0", '　'], ' ', $raw);
+    $v = trim($v);
+    $v = str_replace(',', '，', $v);
+    $v = preg_replace('/\s*，\s*/u', '，', $v) ?? $v;
+    $v = preg_replace('/220v/i', '220V', $v) ?? $v;
+    $v = trim($v);
+    return [$v, $v !== $orig];
+}
+
+/**
+ * 階段 8C-1：解析 8133 臺中港區碼頭設施 CSV（UTF-8 BOM、7 欄、87 列其中 1 列全空）。
+ *
+ * @param array<string,int> $portIdByCode
+ * @return array{rows:array<int,array<string,mixed>>,meta:array<string,mixed>}
+ */
+function stage5_parse_8133_path(string $path, array $portIdByCode): array
+{
+    $csv = stage4b2_read_csv($path);
+    stage4b2_assert_headers(
+        $csv['headers'],
+        ['碼頭區及編號', '碼頭類別', '長度', '深度', '裝卸機具', '後線土地使用情形', '設施'],
+        '8133'
+    );
+    if (!isset($portIdByCode['TWTXG'])) {
+        throw new RuntimeException('ports 表缺少必要港口代碼：TWTXG（臺中港）');
+    }
+    $portId = $portIdByCode['TWTXG'];
+    $rows = [];
+    $cleanedMeasurements = [];
+    $categoryCounts = [];
+    $statusCounts = ['ACTIVE' => 0, 'MAINTENANCE' => 0, 'CLOSED' => 0];
+    $depthRangeCount = 0;
+    $duplicateDisambiguated = 0;
+    $skippedBlankRows = 0;
+    $seenCodes = [];
+    foreach ($csv['rows'] as $row) {
+        $officialCode = trim((string) $row['碼頭區及編號']);
+        if ($officialCode === '') {
+            $skippedBlankRows++;
+            continue;
+        }
+        $categoryRaw = trim((string) $row['碼頭類別']);
+        if (!array_key_exists($categoryRaw, STAGE5_8133_CATEGORY_MAP)) {
+            throw new RuntimeException('8133 出現未定義碼頭類別（第 ' . $row['_line'] . ' 列）：' . $categoryRaw . '，拒絕靜默對應。');
+        }
+        $category = STAGE5_8133_CATEGORY_MAP[$categoryRaw];
+        $categoryCounts[$categoryRaw] = ($categoryCounts[$categoryRaw] ?? 0) + 1;
+
+        $code = mb_substr($officialCode, 0, 32, 'UTF-8');
+        if (isset($seenCodes[$code])) {
+            $n = 2;
+            do {
+                $suffix = '（' . $n . '）';
+                $prefixLen = 32 - mb_strlen($suffix, 'UTF-8');
+                $candidate = mb_substr($officialCode, 0, max(1, $prefixLen), 'UTF-8') . $suffix;
+                $n++;
+            } while (isset($seenCodes[$candidate]));
+            $code = $candidate;
+            $duplicateDisambiguated++;
+        }
+        $seenCodes[$code] = true;
+        $name = mb_substr($officialCode, 0, 64, 'UTF-8');
+
+        [$lengthM, $reason] = stage5_parse_8133_length((string) $row['長度']);
+        if ($reason !== null) {
+            $cleanedMeasurements[] = [
+                'line' => $row['_line'],
+                'berth_code' => $officialCode,
+                'field' => 'length_m',
+                'raw' => (string) $row['長度'],
+                'reason' => $reason,
+            ];
+        }
+        [$depthM, $reason, $isDepthRange] = stage5_parse_8133_depth((string) $row['深度']);
+        if ($isDepthRange) {
+            $depthRangeCount++;
+        }
+        if ($reason !== null) {
+            $cleanedMeasurements[] = [
+                'line' => $row['_line'],
+                'berth_code' => $officialCode,
+                'field' => 'depth_m',
+                'raw' => (string) $row['深度'],
+                'reason' => $reason,
+            ];
+        }
+
+        $operator = trim((string) $row['後線土地使用情形']);
+        if ($operator === '') {
+            $operator = null;
+        } elseif (mb_strlen($operator, 'UTF-8') > 128) {
+            $cleanedMeasurements[] = [
+                'line' => $row['_line'],
+                'berth_code' => $officialCode,
+                'field' => 'operator_unit',
+                'raw' => $operator,
+                'reason' => '超過 128 字截斷',
+            ];
+            $operator = mb_substr($operator, 0, 128, 'UTF-8');
+        }
+
+        [$status, $statusReason] = stage5_berth_status_from_label($categoryRaw);
+        $statusCounts[$status]++;
+        $rows[] = [
+            'port_id' => $portId,
+            'berth_code' => $code,
+            'berth_name' => $name,
+            'category' => $category,
+            'category_raw' => $categoryRaw,
+            'length_m' => $lengthM,
+            'width_m' => null,
+            'depth_m' => $depthM,
+            'operator_unit' => $operator,
+            'status' => $status,
+            'status_reason' => $statusReason,
+            'line' => $row['_line'],
+            'official_code' => $officialCode,
+        ];
+    }
+    if ($rows === []) {
+        throw new RuntimeException('8133 無有效資料列。');
+    }
+    return ['rows' => $rows, 'meta' => [
+        'encoding' => $csv['encoding'],
+        'bom' => $csv['bom'],
+        'total_rows' => $csv['raw_count'],
+        'target_rows' => count($rows),
+        'skipped_total' => $skippedBlankRows,
+        'skipped_by_port' => [],
+        'skipped_blank_rows' => $skippedBlankRows,
+        'cleaned_count' => count($cleanedMeasurements),
+        'cleaned_measurements' => $cleanedMeasurements,
+        'category_counts' => $categoryCounts,
+        'status_counts' => $statusCounts,
+        'depth_range_count' => $depthRangeCount,
+        'duplicate_disambiguated' => $duplicateDisambiguated,
+    ]];
+}
+
+/**
+ * 階段 8C-1：解析 67140 花蓮港區碼頭設施 CSV（UTF-8 BOM、9 欄、25 列）。
+ * depth_m 採「可靠泊水深公尺」；噸位與設施欄清洗後僅計入摘要（schema berths 無對應欄位）。
+ *
+ * @param array<string,int> $portIdByCode
+ * @return array{rows:array<int,array<string,mixed>>,meta:array<string,mixed>}
+ */
+function stage5_parse_67140_path(string $path, array $portIdByCode): array
+{
+    $csv = stage4b2_read_csv($path);
+    stage4b2_assert_headers(
+        $csv['headers'],
+        ['碼頭名稱', '長度公尺', '設計深度公尺', '可靠泊水深公尺', '泊船噸位', '船舶加水設施', '岸水岸電設施', '地表水設施', '用途說明'],
+        '67140'
+    );
+    if (!isset($portIdByCode['TWHUN'])) {
+        throw new RuntimeException('ports 表缺少必要港口代碼：TWHUN（花蓮港）');
+    }
+    $portId = $portIdByCode['TWHUN'];
+    $rows = [];
+    $cleanedMeasurements = [];
+    $categoryCounts = [];
+    $statusCounts = ['ACTIVE' => 0, 'MAINTENANCE' => 0, 'CLOSED' => 0];
+    $seenCodes = [];
+    $facilityColumns = ['船舶加水設施', '岸水岸電設施', '地表水設施'];
+    $facilitySummary = [];
+    foreach ($facilityColumns as $facilityColumn) {
+        $facilitySummary[$facilityColumn] = [];
+    }
+    $facilityCleanedCells = 0;
+    $facilityUnknown = [];
+    $tonnageTotal = 0;
+    foreach ($csv['rows'] as $row) {
+        $codeOriginal = trim((string) $row['碼頭名稱']);
+        if ($codeOriginal === '') {
+            throw new RuntimeException('67140 第 ' . $row['_line'] . ' 列碼頭名稱空白。');
+        }
+        if (isset($seenCodes[$codeOriginal])) {
+            throw new RuntimeException('67140 出現重複碼頭名稱：' . $codeOriginal);
+        }
+        $seenCodes[$codeOriginal] = true;
+        $code = mb_substr($codeOriginal, 0, 32, 'UTF-8');
+        if ($code !== $codeOriginal) {
+            $cleanedMeasurements[] = ['line' => $row['_line'], 'berth_code' => $codeOriginal, 'field' => 'berth_code', 'raw' => $codeOriginal, 'reason' => '超過 32 字截斷'];
+        }
+        $name = mb_substr($codeOriginal, 0, 64, 'UTF-8');
+        if ($name !== $codeOriginal) {
+            $cleanedMeasurements[] = ['line' => $row['_line'], 'berth_code' => $codeOriginal, 'field' => 'berth_name', 'raw' => $codeOriginal, 'reason' => '超過 64 字截斷'];
+        }
+        $purposeRaw = trim((string) $row['用途說明']);
+        if (!array_key_exists($purposeRaw, STAGE5_67140_CATEGORY_MAP)) {
+            throw new RuntimeException('67140 出現未定義用途說明（第 ' . $row['_line'] . ' 列）：' . $purposeRaw . '，拒絕靜默對應。');
+        }
+        $category = STAGE5_67140_CATEGORY_MAP[$purposeRaw];
+        $categoryCounts[$purposeRaw] = ($categoryCounts[$purposeRaw] ?? 0) + 1;
+
+        [$lengthM, $reason] = stage5_parse_67140_measure((string) $row['長度公尺'], 99999.99);
+        if ($reason !== null) {
+            $cleanedMeasurements[] = ['line' => $row['_line'], 'berth_code' => $codeOriginal, 'field' => 'length_m', 'raw' => (string) $row['長度公尺'], 'reason' => $reason];
+        }
+        [$designDepthRaw, $reason] = stage5_parse_67140_measure((string) $row['設計深度公尺'], 999.99);
+        if ($reason !== null) {
+            $cleanedMeasurements[] = ['line' => $row['_line'], 'berth_code' => $codeOriginal, 'field' => '設計深度公尺', 'raw' => (string) $row['設計深度公尺'], 'reason' => $reason];
+        }
+        [$depthM, $reason] = stage5_parse_67140_measure((string) $row['可靠泊水深公尺'], 999.99);
+        if ($reason !== null) {
+            $cleanedMeasurements[] = ['line' => $row['_line'], 'berth_code' => $codeOriginal, 'field' => 'depth_m', 'raw' => (string) $row['可靠泊水深公尺'], 'reason' => $reason];
+        }
+        [$tonnage, $reason] = stage5_parse_67140_measure((string) $row['泊船噸位'], 999999999.99);
+        if ($reason !== null) {
+            $cleanedMeasurements[] = ['line' => $row['_line'], 'berth_code' => $codeOriginal, 'field' => '泊船噸位', 'raw' => (string) $row['泊船噸位'], 'reason' => $reason];
+        }
+        if ($tonnage !== null) {
+            $tonnageTotal += (int) round((float) $tonnage);
+        }
+
+        $facilityValues = [];
+        foreach ($facilityColumns as $facilityColumn) {
+            [$cleanedFacility, $wasCleaned] = stage5_clean_67140_facility((string) $row[$facilityColumn]);
+            if ($wasCleaned) {
+                $facilityCleanedCells++;
+            }
+            $facilityValues[$facilityColumn] = $cleanedFacility;
+            $label = $cleanedFacility === '' ? '空白' : $cleanedFacility;
+            $facilitySummary[$facilityColumn][$label] = ($facilitySummary[$facilityColumn][$label] ?? 0) + 1;
+            if ($cleanedFacility !== '' && !in_array($cleanedFacility, ['有', '無', '有，220V'], true)) {
+                $facilityUnknown[] = ['line' => $row['_line'], 'field' => $facilityColumn, 'value' => $cleanedFacility];
+            }
+        }
+
+        [$status, $statusReason] = stage5_berth_status_from_label($purposeRaw);
+        $statusCounts[$status]++;
+        $rows[] = [
+            'port_id' => $portId,
+            'berth_code' => $code,
+            'berth_name' => $name,
+            'category' => $category,
+            'category_raw' => $purposeRaw,
+            'length_m' => $lengthM,
+            'width_m' => null,
+            'depth_m' => $depthM,
+            'operator_unit' => null,
+            'status' => $status,
+            'status_reason' => $statusReason,
+            'line' => $row['_line'],
+            'design_depth_m' => $designDepthRaw,
+            'tonnage' => $tonnage,
+            'facilities' => $facilityValues,
+        ];
+    }
+    if ($rows === []) {
+        throw new RuntimeException('67140 無有效資料列。');
+    }
+    return ['rows' => $rows, 'meta' => [
+        'encoding' => $csv['encoding'],
+        'bom' => $csv['bom'],
+        'total_rows' => $csv['raw_count'],
+        'target_rows' => count($rows),
+        'skipped_total' => 0,
+        'skipped_by_port' => [],
+        'cleaned_count' => count($cleanedMeasurements),
+        'cleaned_measurements' => $cleanedMeasurements,
+        'category_counts' => $categoryCounts,
+        'status_counts' => $statusCounts,
+        'facility_cleaned_cells' => $facilityCleanedCells,
+        'facility_summary' => $facilitySummary,
+        'facility_unknown' => $facilityUnknown,
+        'tonnage_total' => $tonnageTotal,
+        'depth_source' => '可靠泊水深公尺',
+    ]];
+}
+
+/**
+ * 階段 5A／7B-2／8C-1 共用：解析通過下載驗證的月報／碼頭原始檔為清洗後列（不寫入 DB）。
  * 沿用 STAGE4B2_CATEGORY_MAP、尺寸清洗與狀態判定等既有規則。
  * 階段 7B-2 新增 8366（郵輪旅客）與 43479（高雄港門哨 114 年）。
  *
@@ -865,6 +1303,30 @@ function stage5_prepare_source_rows(string $sourceKey, string $path, array $port
 
     if ($sourceKey === '43479') {
         return stage5_parse_gate_csv_path($path, '43479', $portIdByCode, 'TWKHH', 2025, 9639316);
+    }
+
+    if ($sourceKey === '43490') {
+        return stage5_parse_gate_csv_path($path, '43490', $portIdByCode, 'TWTPE', 2025, 2891381);
+    }
+
+    if ($sourceKey === '43480') {
+        return stage5_parse_gate_csv_path($path, '43480', $portIdByCode, 'TWTXG', 2025, 4102244);
+    }
+
+    if ($sourceKey === '43489') {
+        return stage5_parse_gate_csv_path($path, '43489', $portIdByCode, 'TWHUN', 2025, 0);
+    }
+
+    if ($sourceKey === '157870') {
+        return stage5_parse_gate_csv_path($path, '157870', $portIdByCode, 'TWAPG', 2025, 118329);
+    }
+
+    if ($sourceKey === '8133') {
+        return stage5_parse_8133_path($path, $portIdByCode);
+    }
+
+    if ($sourceKey === '67140') {
+        return stage5_parse_67140_path($path, $portIdByCode);
     }
 
     if ($sourceKey === '73218') {
@@ -1239,7 +1701,34 @@ function stage5_import_prepared_source(PDO $pdo, string $sourceKey, array $rows,
                     $existing[$key] = $newSource;
                 }
             }
-        } elseif (in_array($sourceKey, ['100783', '73218'], true)) {
+        } elseif (in_array($sourceKey, ['43490', '43480', '43489', '157870'], true)) {
+            // 階段 8C-1 新門哨來源：僅更新既有月份列的 gate_vehicles，保留既有 data_source 與其他欄位。
+            $stmt = $pdo->query('SELECT port_id, stat_year, stat_month FROM port_monthly_stats FOR UPDATE');
+            $existingKeys = [];
+            foreach ($stmt->fetchAll() as $r) {
+                $key = stage4b2_key((int) $r['port_id'], (int) $r['stat_year'], (int) $r['stat_month']);
+                $existingKeys[$key] = true;
+            }
+            $stmtUp = $pdo->prepare(
+                'UPDATE port_monthly_stats
+                    SET gate_vehicles = :gate_vehicles
+                  WHERE port_id = :port_id AND stat_year = :stat_year AND stat_month = :stat_month'
+            );
+            foreach ($rows as $r) {
+                $key = stage4b2_key((int) $r['port_id'], (int) $r['stat_year'], (int) $r['stat_month']);
+                if (!isset($existingKeys[$key])) {
+                    $skippedMissing++;
+                    continue;
+                }
+                $stmtUp->execute([
+                    ':gate_vehicles' => $r['gate_vehicles'],
+                    ':port_id' => $r['port_id'],
+                    ':stat_year' => $r['stat_year'],
+                    ':stat_month' => $r['stat_month'],
+                ]);
+                $updated++;
+            }
+        } elseif (in_array($sourceKey, ['100783', '73218', '8133', '67140'], true)) {
             $portId = $rows !== [] ? (int) $rows[0]['port_id'] : 0;
             $stmt = $pdo->prepare('SELECT berth_code FROM berths WHERE port_id = :port_id FOR UPDATE');
             $stmt->execute([':port_id' => $portId]);

@@ -2,11 +2,12 @@
 declare(strict_types=1);
 
 /**
- * 階段 4C／7B-1：8157／16826／16826_in／17017／17018 港務動態 XML 匯入與同步 CLI。
+ * 階段 4C／7B-1／8C-1：港務動態 XML 匯入與同步 CLI。
  * - 僅供命令列執行；由 HTTP 直接存取一律回傳 HTTP 403。
  * - 用法：
  *     php scripts/import_real_stage4c.php [--dry-run] [--mode=local|live] [--sources=8157,16826,16826_in]
- *   預設 --mode=local（讀取 database/raw/ 五份原始 XML）；未傳 --sources 則處理全部 5 來源。
+ *   預設 --mode=local（讀取 database/raw/ 各來源原始 XML）；未傳 --sources 則處理全部 26 來源
+ *   （既有雙港 5 來源＋7 港 × type 5／6／7 共 21 新來源）。
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -49,9 +50,10 @@ foreach (array_slice($argvList, 1) as $arg) {
     } elseif ($argStr === '--help' || $argStr === '-h') {
         echo "用法：php scripts/import_real_stage4c.php [--dry-run] [--mode=local|live] [--sources=8157,16826,16826_in]\n";
         echo "  --dry-run             只讀解析與試算，不寫入資料庫與 sync_logs\n";
-        echo "  --mode=local          讀取 database/raw/ 五份原始 XML（預設）\n";
-        echo "  --mode=live           以 cURL 即時抓取 8157／16826／16826_in／17017／17018 官方 OpenData XML\n";
-        echo "  --sources=清單        以逗號篩選來源（合法代號：8157、16826、16826_in、17017、17018；未傳預設全部）\n";
+        echo "  --mode=local          讀取 database/raw/ 各來源原始 XML（預設）\n";
+        echo "  --mode=live           以 cURL 即時抓取官方 OpenData XML（保留 SSL 憑證驗證）\n";
+        echo "  --sources=清單        以逗號篩選來源（合法代號：8157、16826、16826_in、17017、17018，\n";
+        echo "                        以及 7 港 tpe／txg／hun／suo／apg／put／mzg 的 _t5、_t6、_t7，共 26 來源；未傳預設全部）\n";
         exit(0);
     } else {
         fwrite(STDERR, '未知的參數：' . $argStr . "（可用 --help 查看用法）\n");

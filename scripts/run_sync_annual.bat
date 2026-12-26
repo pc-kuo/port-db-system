@@ -29,10 +29,10 @@ if errorlevel 1 (
 )
 
 >>"%LOG_FILE%" echo ============================================================
->>"%LOG_FILE%" echo [%DATE% %TIME%] 開始執行年報與碼頭官方直連自動同步（Step 1：43488／43479／100783／73218；Step 2：49099 人工魚礁禁漁區，Asia/Taipei 系統時間）
+>>"%LOG_FILE%" echo [%DATE% %TIME%] 開始執行年報與碼頭官方直連自動同步（Step 1：43488／43479／43490／43480／43489／157870／100783／73218／8133／67140；Step 2：49099 人工魚礁禁漁區，Asia/Taipei 系統時間）
 
->>"%LOG_FILE%" echo --- Step 1／2：年報與碼頭官方直連同步：scripts\sync_monthly_open_data.php --sources=43488,43479,100783,73218 ---
-"%PHP_EXE%" -d error_reporting=E_ALL -d display_errors=1 "%PROJECT_DIR%\scripts\sync_monthly_open_data.php" --sources=43488,43479,100783,73218 >>"%LOG_FILE%" 2>&1
+>>"%LOG_FILE%" echo --- Step 1／2：年報與碼頭官方直連同步：scripts\sync_monthly_open_data.php --sources=43488,43479,43490,43480,43489,157870,100783,73218,8133,67140 ---
+"%PHP_EXE%" -d error_reporting=E_ALL -d display_errors=1 "%PROJECT_DIR%\scripts\sync_monthly_open_data.php" --sources=43488,43479,43490,43480,43489,157870,100783,73218,8133,67140 >>"%LOG_FILE%" 2>&1
 set "STEP1_EXIT=%ERRORLEVEL%"
 >>"%LOG_FILE%" echo [AnnualOpenData] 結束碼=%STEP1_EXIT%
 

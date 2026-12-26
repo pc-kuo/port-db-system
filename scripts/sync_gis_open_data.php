@@ -33,11 +33,8 @@ if (PHP_SAPI !== 'cli' && !defined('PORTDB_SYNC_INTERNAL')) {
 
 require_once __DIR__ . '/../config/config.php';
 require_once __DIR__ . '/../includes/db.php';
+require_once __DIR__ . '/../includes/port_registry.php';
 
-const GIS_KHH_LAT = 22.616;
-const GIS_KHH_LNG = 120.285;
-const GIS_KEL_LAT = 25.134;
-const GIS_KEL_LNG = 121.740;
 const GIS_NEAR_PORT_RADIUS_KM = 35.0;
 
 /**
@@ -311,27 +308,80 @@ function gis_haversine_km(float $lat1, float $lng1, float $lat2, float $lng2): f
 }
 
 /**
- * 依高雄（22.616, 120.285）與基隆（25.134, 121.740）計算 35 公里內最近港口。
+ * 讀取 ports 表非空且有效之港心座標，依 port_code 字母序排序（等距決策用）。
+ *
+ * @return array<int, array{port_code:string, lat:float, lng:float}>
  */
-function gis_resolve_near_port(?float $lat, ?float $lng): string
+function gis_load_ports_for_geo(PDO $pdo): array
 {
-    if ($lat === null || $lng === null) {
+    $allPorts = get_all_ports($pdo);
+    $portsGeo = [];
+    foreach ($allPorts as $port) {
+        $code = trim((string) ($port['port_code'] ?? ''));
+        if ($code === '' || !isset($port['lat'], $port['lng'])) {
+            continue;
+        }
+        if ($port['lat'] === null || $port['lng'] === null || $port['lat'] === '' || $port['lng'] === '') {
+            continue;
+        }
+        if (!is_numeric($port['lat']) || !is_numeric($port['lng'])) {
+            continue;
+        }
+        $lat = (float) $port['lat'];
+        $lng = (float) $port['lng'];
+        if (!is_finite($lat) || !is_finite($lng)) {
+            continue;
+        }
+        $portsGeo[] = ['port_code' => $code, 'lat' => $lat, 'lng' => $lng];
+    }
+    usort($portsGeo, static fn(array $a, array $b): int => strcmp($a['port_code'], $b['port_code']));
+    if ($portsGeo === []) {
+        throw new RuntimeException('ports 資料表沒有可用的非空座標資料。');
+    }
+    return $portsGeo;
+}
+
+/**
+ * @param array<int, array{port_code:string, lat:float, lng:float}> $portsGeo
+ * @return array<string, int>
+ */
+function gis_near_counts_init(array $portsGeo): array
+{
+    $counts = [];
+    foreach ($portsGeo as $port) {
+        $counts[$port['port_code']] = 0;
+    }
+    $counts['OTHER'] = 0;
+    return $counts;
+}
+
+/**
+ * 依 ports 非空座標動態計算 35 公里內最近港口（等距以 port_code 字母序）。
+ *
+ * @param array<int, array{port_code:string, lat:float, lng:float}> $portsGeo
+ */
+function gis_resolve_near_port(?float $lat, ?float $lng, array $portsGeo): string
+{
+    if ($lat === null || $lng === null || !is_finite($lat) || !is_finite($lng)) {
         return 'OTHER';
     }
-    $dKhh = gis_haversine_km($lat, $lng, GIS_KHH_LAT, GIS_KHH_LNG);
-    $dKel = gis_haversine_km($lat, $lng, GIS_KEL_LAT, GIS_KEL_LNG);
-    $khhIn = $dKhh <= GIS_NEAR_PORT_RADIUS_KM;
-    $kelIn = $dKel <= GIS_NEAR_PORT_RADIUS_KM;
-    if ($khhIn && $kelIn) {
-        return $dKhh <= $dKel ? 'TWKHH' : 'TWKEL';
+    $bestCode = 'OTHER';
+    $bestDistance = null;
+    foreach ($portsGeo as $port) {
+        $distance = gis_haversine_km($lat, $lng, $port['lat'], $port['lng']);
+        if ($distance > GIS_NEAR_PORT_RADIUS_KM) {
+            continue;
+        }
+        if ($bestDistance === null || $distance < $bestDistance - 1e-12) {
+            $bestDistance = $distance;
+            $bestCode = $port['port_code'];
+            continue;
+        }
+        if (abs($distance - $bestDistance) <= 1e-12 && strcmp($port['port_code'], $bestCode) < 0) {
+            $bestCode = $port['port_code'];
+        }
     }
-    if ($khhIn) {
-        return 'TWKHH';
-    }
-    if ($kelIn) {
-        return 'TWKEL';
-    }
-    return 'OTHER';
+    return $bestCode;
 }
 
 /**
@@ -461,9 +511,10 @@ function gis_nullable_text(?string $value, int $maxLength): ?string
  * 解析 179037 GeoJSON 為唯一 feature_key 的資料列。
  *
  * @param mixed $decoded
+ * @param array<int, array{port_code:string, lat:float, lng:float}> $portsGeo
  * @return array{rows:array<string,array<string,mixed>>,stats:array<string,mixed>}
  */
-function gis_prepare_179037($decoded): array
+function gis_prepare_179037($decoded, array $portsGeo): array
 {
     if (!is_array($decoded) || !isset($decoded['features']) || !is_array($decoded['features'])) {
         throw new RuntimeException('179037 JSON 缺少 features 陣列。');
@@ -521,7 +572,7 @@ function gis_prepare_179037($decoded): array
             $centerLng = null;
             $nearPort = 'OTHER';
         } else {
-            $nearPort = gis_resolve_near_port($centerLat, $centerLng);
+            $nearPort = gis_resolve_near_port($centerLat, $centerLng, $portsGeo);
         }
 
         $webUrl = gis_sanitize_url($webUrlRaw);
@@ -588,7 +639,7 @@ function gis_prepare_179037($decoded): array
         'MultiPolygon' => 0,
         'null' => 0,
     ];
-    $nearCounts = ['TWKHH' => 0, 'TWKEL' => 0, 'OTHER' => 0];
+    $nearCounts = gis_near_counts_init($portsGeo);
     $activeCount = 0;
     $expiredCount = 0;
     $nullGeomCount = 0;
@@ -778,9 +829,10 @@ function gis_parse_depth(?string $value): ?float
  * 解析 49099 人工魚礁禁漁區 JSON 為唯一 reef_key 的資料列。
  *
  * @param mixed $decoded
+ * @param array<int, array{port_code:string, lat:float, lng:float}> $portsGeo
  * @return array{rows:array<string,array<string,mixed>>,stats:array<string,mixed>}
  */
-function gis_prepare_49099($decoded): array
+function gis_prepare_49099($decoded, array $portsGeo): array
 {
     if (!is_array($decoded) || !array_is_list($decoded)) {
         throw new RuntimeException('49099 JSON 最外層必須為陣列。');
@@ -798,7 +850,7 @@ function gis_prepare_49099($decoded): array
     $pointCount = 0;
     $degradedCount = 0;
     $degradedReasons = ['radius_m' => 0, 'other' => 0, 'fourpoint_failed' => 0, 'center_invalid' => 0];
-    $nearCounts = ['TWKHH' => 0, 'TWKEL' => 0, 'OTHER' => 0];
+    $nearCounts = gis_near_counts_init($portsGeo);
 
     foreach ($decoded as $record) {
         if (!is_array($record)) {
@@ -893,8 +945,8 @@ function gis_prepare_49099($decoded): array
             $geojson = null;
         }
 
-        $nearPort = gis_resolve_near_port($centerLat, $centerLng);
-        $nearCounts[$nearPort]++;
+        $nearPort = gis_resolve_near_port($centerLat, $centerLng, $portsGeo);
+        $nearCounts[$nearPort] = ($nearCounts[$nearPort] ?? 0) + 1;
 
         $reefKey = hash('sha256', $countyCode . '|' . $reefName);
         if (isset($rows[$reefKey])) {
@@ -1174,6 +1226,10 @@ function gis_179037_success_note(int $downloadBytes, array $stats, array $import
 {
     $geom = (array) ($stats['geom_counts'] ?? []);
     $near = (array) ($stats['near_counts'] ?? []);
+    $nearParts = [];
+    foreach ($near as $code => $count) {
+        $nearParts[] = (string) $code . '=' . (int) $count;
+    }
     $parts = [
         '下載大小=' . $downloadBytes . ' bytes',
         '來源 features=' . (int) ($stats['features'] ?? 0),
@@ -1188,9 +1244,7 @@ function gis_179037_success_note(int $downloadBytes, array $stats, array $import
             . '、null=' . (int) ($geom['null'] ?? 0),
         '有效=' . (int) ($stats['active'] ?? 0),
         '過期=' . (int) ($stats['expired'] ?? 0),
-        'TWKHH=' . (int) ($near['TWKHH'] ?? 0),
-        'TWKEL=' . (int) ($near['TWKEL'] ?? 0),
-        'OTHER=' . (int) ($near['OTHER'] ?? 0),
+        '最近港分布：' . implode('、', $nearParts),
         'geometry null 保留=' . (int) ($stats['null_geometry'] ?? 0),
         '非 http(s) URL 轉 NULL=' . (int) ($stats['bad_urls'] ?? 0),
         '新增=' . (int) ($import['inserted'] ?? 0),
@@ -1212,6 +1266,10 @@ function gis_49099_success_note(int $downloadBytes, array $stats, array $import)
 {
     $near = (array) ($stats['near_counts'] ?? []);
     $reasons = (array) ($stats['degraded_reasons'] ?? []);
+    $nearParts = [];
+    foreach ($near as $code => $count) {
+        $nearParts[] = (string) $code . '=' . (int) $count;
+    }
     $parts = [
         '下載大小=' . $downloadBytes . ' bytes',
         '來源筆數=' . (int) ($stats['records'] ?? 0),
@@ -1226,9 +1284,7 @@ function gis_49099_success_note(int $downloadBytes, array $stats, array $import)
             . '、其他=' . (int) ($reasons['other'] ?? 0)
             . '、四點解析失敗=' . (int) ($reasons['fourpoint_failed'] ?? 0)
             . '、中心無效=' . (int) ($reasons['center_invalid'] ?? 0) . '）',
-        'TWKHH=' . (int) ($near['TWKHH'] ?? 0),
-        'TWKEL=' . (int) ($near['TWKEL'] ?? 0),
-        'OTHER=' . (int) ($near['OTHER'] ?? 0),
+        '最近港分布：' . implode('、', $nearParts),
         '新增=' . (int) ($import['inserted'] ?? 0),
         '更新=' . (int) ($import['updated'] ?? 0),
         '未變更=' . (int) ($import['unchanged'] ?? 0),
@@ -1263,6 +1319,7 @@ function sync_gis_open_data(PDO $pdo, bool $dryRun = false, ?array $onlySources 
     if (!is_dir($rawDir) && !@mkdir($rawDir, 0775, true)) {
         throw new RuntimeException('無法建立原始檔目錄：' . $rawDir);
     }
+    $portsGeo = gis_load_ports_for_geo($pdo);
 
     $results = [];
     $anySuccess = false;
@@ -1309,9 +1366,9 @@ function sync_gis_open_data(PDO $pdo, bool $dryRun = false, ?array $onlySources 
             $decoded = gis_open_data_decode_json($tmpPath);
 
             if ($sourceKey === '179037') {
-                $prepared = gis_prepare_179037($decoded);
+                $prepared = gis_prepare_179037($decoded, $portsGeo);
             } elseif ($sourceKey === '49099') {
-                $prepared = gis_prepare_49099($decoded);
+                $prepared = gis_prepare_49099($decoded, $portsGeo);
             } else {
                 throw new RuntimeException('不支援的來源代號：' . $sourceKey);
             }
@@ -1472,7 +1529,7 @@ function gis_open_data_cli_main(array $argv = []): int
         }
     }
 
-    echo '=== 海域與礙航圖資官方直連同步（階段 7C-1：179037／49099） ===' . PHP_EOL;
+    echo '=== 海域與礙航圖資官方直連同步（階段 8C-1：全 9 港動態歸屬；179037／49099） ===' . PHP_EOL;
     echo '執行時間：' . date('Y-m-d H:i:s') . '（Asia/Taipei）' . PHP_EOL;
     echo '模式：' . ($dryRun ? '--dry-run（只下載至暫存檔驗證與解析，不覆蓋 raw、不寫入 DB／sync_logs）' : '正式下載／驗證／原子替換／逐筆冪等 Upsert') . PHP_EOL;
     if ($onlySources !== null) {
