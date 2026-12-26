@@ -12,10 +12,11 @@ declare(strict_types=1);
  *   Location.Station 僅含 StationID，需以 O-B0076-001 中繼資料補齊站名與座標。
  *
  * 同步策略：
- * - 以 O-B0076-001 測站座標挑選高雄港（22.616, 120.285）與基隆港（25.134, 121.740）
- *   港心 35 公里內最近的代表浮標站與潮位站（各港各 1 站，共 4 站）。
- * - 僅將這 4 站在 O-B0075-001 的數值觀測寫入 marine_observations（Prepared Statement
- *   冪等 Upsert，UNIQUE(dataset_id, station_id, obs_time)）。
+ * - 階段 8D：依 port_cwa_stations 動態讀取 9 港 18 主站 + 4 備援浮標站（共 22 站），
+ *   以 O-B0076-001 測站中繼資料為權威對照，挑選各港代表浮標站與潮位站。
+ * - 僅將這 22 站在 O-B0075-001 的數值觀測寫入 marine_observations（Prepared Statement
+ *   冪等 Upsert，UNIQUE(dataset_id, station_id, obs_time)）；同一 station_id 不可
+ *   同時對應不同港口，避免覆蓋其他港資料。
  * - 缺測值（None、-、空字串、-99、-999 等）一律清洗為 NULL，不當真實數值入庫。
  * - 任一來源失敗不刪除／覆蓋既有資料，寫入 sync_logs FAILED；錯誤訊息遮罩授權碼。
  * - 授權碼只從 config/config.local.php 的 cwa_api_key 讀取，以 Authorization 標頭傳送，
@@ -495,8 +496,12 @@ function cwa_parse_observations(mixed $data): array
 }
 
 /**
- * 依 port_cwa_stations（9 港 18 站代表站）並以 O-B0076-001 中繼資料為權威對照，
- * 組出本次要寫入的值觀測代表站清單。
+ * 依 port_cwa_stations（9 港 18 主站 + 4 備援站，共 22 站）並以 O-B0076-001
+ * 中繼資料為權威對照，組出本次要寫入的值觀測代表站清單。
+ *
+ * 同一港口同一 obs_type 僅允許 1 個主站（is_primary = 1），可有多個備援站
+ * （is_primary = 0）；同一 station_id 不可對應不同港口，避免
+ * UNIQUE(dataset_id, station_id, obs_time) 覆蓋其他港資料。
  *
  * @param array<int, array<string, mixed>> $stations O-B0076-001 解析後測站
  * @return array<int, array<string, mixed>>
@@ -517,20 +522,39 @@ function cwa_select_representative_stations(PDO $pdo, array $stations): array
     }
 
     $selected = [];
-    $seen = [];
+    $seenStation = [];
+    $seenPrimary = [];
+    $stationPort = [];
     foreach ($registered as $row) {
         $portCode = trim((string) ($row['port_code'] ?? ''));
         $portId = (int) ($row['port_id'] ?? 0);
         $obsType = trim((string) ($row['obs_type'] ?? ''));
         $stationId = trim((string) ($row['station_id'] ?? ''));
+        $isPrimary = (int) ($row['is_primary'] ?? 1) === 1 ? 1 : 0;
         if ($portCode === '' || $portId <= 0 || $stationId === '' || !in_array($obsType, ['BUOY', 'TIDE'], true)) {
             throw new RuntimeException('port_cwa_stations 存在不完整或非法對照列（port_code=' . $portCode . '）。');
         }
-        $slotKey = $portCode . ':' . $obsType;
-        if (isset($seen[$slotKey])) {
-            throw new RuntimeException('port_cwa_stations 存在重複代表站：' . $slotKey . '。');
+        $stationKey = $portCode . ':' . $obsType . ':' . $stationId;
+        if (isset($seenStation[$stationKey])) {
+            throw new RuntimeException('port_cwa_stations 存在重複測站：' . $stationKey . '。');
         }
-        $seen[$slotKey] = true;
+        $seenStation[$stationKey] = true;
+
+        if ($isPrimary === 1) {
+            $primaryKey = $portCode . ':' . $obsType;
+            if (isset($seenPrimary[$primaryKey])) {
+                throw new RuntimeException('port_cwa_stations 存在重複主站：' . $primaryKey . '。');
+            }
+            $seenPrimary[$primaryKey] = true;
+        }
+
+        if (isset($stationPort[$stationId]) && $stationPort[$stationId] !== $portCode) {
+            throw new RuntimeException(
+                'port_cwa_stations 測站 ' . $stationId . ' 同時對應不同港口（'
+                . $stationPort[$stationId] . '／' . $portCode . '），拒絕覆蓋其他港資料。'
+            );
+        }
+        $stationPort[$stationId] = $portCode;
 
         $meta = $metaById[$stationId] ?? null;
         if ($meta === null) {
@@ -559,6 +583,7 @@ function cwa_select_representative_stations(PDO $pdo, array $stations): array
             'lat' => round((float) $lat, 7),
             'lng' => round((float) $lng, 7),
             'distance_km' => round((float) ($row['distance_km'] ?? 0.0), 2),
+            'is_primary' => $isPrimary,
             'attribute' => $attribute,
         ];
     }
@@ -567,7 +592,7 @@ function cwa_select_representative_stations(PDO $pdo, array $stations): array
 }
 
 /**
- * 產生 sync_logs 註記用的代表測站名稱與距離字串（9 港 18 站）。
+ * 產生 sync_logs 註記用的代表測站名稱與距離字串（9 港 18 主站 + 4 備援站）。
  *
  * @param array<int, array<string, mixed>> $selected
  */
@@ -575,6 +600,8 @@ function cwa_format_selection_note(array $selected): string
 {
     $byPort = [];
     $portCount = 0;
+    $primaryCount = 0;
+    $backupCount = 0;
     foreach ($selected as $station) {
         $code = (string) $station['port_code'];
         if (!isset($byPort[$code])) {
@@ -582,14 +609,23 @@ function cwa_format_selection_note(array $selected): string
             $portCount++;
         }
         $typeLabel = $station['obs_type'] === 'BUOY' ? '浮標' : '潮位';
-        $byPort[$code][] = $typeLabel . ' ' . (string) $station['station_id'] . ' ' . (string) $station['station_name']
+        $isPrimary = (int) ($station['is_primary'] ?? 1) === 1;
+        if ($isPrimary) {
+            $primaryCount++;
+        } else {
+            $backupCount++;
+        }
+        $roleLabel = $isPrimary ? '主站' : '備援';
+        $byPort[$code][] = $typeLabel . $roleLabel . ' ' . (string) $station['station_id'] . ' '
+            . (string) $station['station_name']
             . '（' . number_format((float) $station['distance_km'], 2) . ' km）';
     }
     $parts = [];
     foreach ($byPort as $code => $items) {
         $parts[] = $code . '：' . implode('、', $items);
     }
-    return '共 ' . $portCount . ' 港 ' . count($selected) . ' 站；' . implode('；', $parts);
+    return '共 ' . $portCount . ' 港 ' . count($selected) . ' 站（'
+        . $primaryCount . ' 主站 + ' . $backupCount . ' 備援站）；' . implode('；', $parts);
 }
 
 /**
@@ -1104,7 +1140,7 @@ function cwa_observation_cli_main(array $argv = []): int
         }
     }
 
-    echo '=== 中央氣象署即時海況／潮位觀測同步（階段 8C-1：9 港 18 站；O-B0076-001／O-B0075-001） ===' . PHP_EOL;
+    echo '=== 中央氣象署即時海況／潮位觀測同步（階段 8D：9 港 18 主站 + 4 備援站；O-B0076-001／O-B0075-001） ===' . PHP_EOL;
     echo '執行時間：' . date('Y-m-d H:i:s') . '（Asia/Taipei）' . PHP_EOL;
     echo '模式：' . ($dryRun ? '--dry-run（只抓取與驗證解析，不寫入 DB／sync_logs）' : '正式抓取／冪等 Upsert／寫入 sync_logs') . PHP_EOL;
     if ($onlySources !== null) {

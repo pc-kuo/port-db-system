@@ -325,7 +325,7 @@ try {
     $stmt->execute();
     $latestMovements = $stmt->fetchAll();
 
-    // 階段 7C-2／8C-2：中央氣象署即時海況／潮位實測對照（動態 9 港 18 站）
+    // 階段 7C-2／8C-2／8D：中央氣象署即時海況／潮位實測對照（動態 9 港 18 主站＋4 備援站）
     $allMarineComparison = marine_comparison_data($pdo);
     if ($allMarineComparison === null) {
         $cwaComparison = null;
@@ -389,10 +389,12 @@ try {
         $portId = (int) $portRow['id'];
         $card = $weatherCards[$code] ?? null;
         $marineEntry = is_array($allMarineComparison[$code] ?? null) ? $allMarineComparison[$code] : null;
-        $buoyRow = is_array($marineEntry['stations']['BUOY']['row'] ?? null) ? $marineEntry['stations']['BUOY']['row'] : null;
+        $buoyStation = $marineEntry['stations']['BUOY'] ?? null;
+        $buoyRow = is_array($buoyStation['row'] ?? null) ? $buoyStation['row'] : null;
         $buoyMissing = $marineEntry !== null
-            ? marine_is_missing_station($marineEntry['stations']['BUOY'] ?? null)
+            ? marine_is_missing_station($buoyStation)
             : true;
+        $buoyIsBackup = marine_station_is_backup($buoyStation);
         $tideRow = is_array($marineEntry['stations']['TIDE']['row'] ?? null) ? $marineEntry['stations']['TIDE']['row'] : null;
         $tideMissing = $marineEntry !== null
             ? marine_is_missing_station($marineEntry['stations']['TIDE'] ?? null)
@@ -416,6 +418,7 @@ try {
             'weather_badge_class' => (string) ($card['badge_class'] ?? 'text-bg-secondary'),
             'buoy_wave_height_m' => (!$buoyMissing && is_array($buoyRow)) ? ($buoyRow['wave_height_m'] ?? null) : null,
             'buoy_all_missing' => $buoyMissing,
+            'buoy_is_backup' => $buoyIsBackup,
             'tide_height_m' => (!$tideMissing && is_array($tideRow)) ? ($tideRow['tide_height_m'] ?? null) : null,
             'tide_all_missing' => $tideMissing,
         ];
@@ -678,7 +681,7 @@ require __DIR__ . '/../includes/header.php';
                   <span class="text-muted">無月報資料</span>
                 <?php endif; ?>
               </td>
-              <td class="text-end"><?= h($formatNullableNumber($ov['buoy_wave_height_m'], 2, ' m')) ?><?= $ov['buoy_all_missing'] ? '（缺測）' : '' ?></td>
+              <td class="text-end"><?= h($formatNullableNumber($ov['buoy_wave_height_m'], 2, ' m')) ?><?= $ov['buoy_all_missing'] ? '（缺測）' : '' ?><?= !empty($ov['buoy_is_backup']) ? '（備援）' : '' ?></td>
               <td class="text-end"><?= h($formatNullableNumber($ov['tide_height_m'], 2, ' m')) ?><?= $ov['tide_all_missing'] ? '（缺測）' : '' ?></td>
               <td class="text-end"><?= h($formatNullableNumber($ov['max_wave_48h'], 2, ' m')) ?></td>
               <td class="text-nowrap"><span class="badge rounded-pill <?= h($ov['weather_badge_class']) ?>"><?= h($ov['weather_status_label']) ?></span></td>
@@ -775,18 +778,28 @@ require __DIR__ . '/../includes/header.php';
                   $row = is_array($station['row'] ?? null) ? $station['row'] : [];
                   $forecast = is_array($station['forecast'] ?? null) ? $station['forecast'] : null;
                   $isMissing = marine_is_missing_station($station);
+                  $isBackup = marine_station_is_backup($station);
                   $obsTimeText = $formatDateTime((string) ($station['obs_time'] ?? ''));
                 ?>
                 <div class="mb-3 <?= $obsType === 'TIDE' ? 'mb-0' : '' ?>">
                   <div class="d-flex flex-wrap justify-content-between align-items-center gap-1 mb-1">
                     <div class="fw-semibold small">
-                      <?= h($obsTypeLabel) ?>：<?= h((string) ($row['station_name'] ?? '—')) ?>
-                      <span class="text-muted">（<?= h((string) ($row['station_id'] ?? '—')) ?>，距港心 <?= h(marine_format_value($row['distance_km'] ?? null, 2, ' km')) ?>）</span>
+                      <?= h($obsTypeLabel) ?>：
+                      <?php if ($isBackup): ?>
+                        <span class="text-info-emphasis">備援測站：<?= h((string) ($row['station_name'] ?? '—')) ?>（距港心 <?= h(marine_format_value($row['distance_km'] ?? null, 2, ' km')) ?>）</span>
+                        <span class="text-muted">（<?= h((string) ($row['station_id'] ?? '—')) ?>；主站 <?= h((string) ($station['primary_station_id'] ?? '—')) ?> <?= h((string) ($station['fallback_reason_label'] ?? '主站無有效浮標值')) ?>）</span>
+                      <?php else: ?>
+                        <?= h((string) ($row['station_name'] ?? '—')) ?>
+                        <span class="text-muted">（<?= h((string) ($row['station_id'] ?? '—')) ?>，距港心 <?= h(marine_format_value($row['distance_km'] ?? null, 2, ' km')) ?>）</span>
+                      <?php endif; ?>
                     </div>
-                    <span class="badge <?= $isMissing ? 'text-bg-secondary' : 'port-badge-live' ?>"><?= h($isMissing ? '缺測' : '氣象署實測') ?></span>
+                    <span class="badge <?= $isMissing ? 'text-bg-secondary' : ($isBackup ? 'text-bg-info' : 'port-badge-live') ?>"><?= h($isMissing ? '缺測' : ($isBackup ? '備援實測' : '氣象署實測')) ?></span>
                   </div>
                   <div class="small text-muted mb-2">
                     觀測時間：<?= h($obsTimeText) ?>
+                    <?php if ($isBackup): ?>
+                      ｜此為備援測站，非主站數值
+                    <?php endif; ?>
                     <?php if (($station['latest_is_missing'] ?? false) === true): ?>
                       ｜最新時段 <?= h($formatDateTime((string) $station['latest_obs_time'])) ?> 全數缺測，改顯示最近有效觀測
                     <?php endif; ?>
@@ -878,7 +891,7 @@ require __DIR__ . '/../includes/header.php';
         <?php endforeach; ?>
       </div>
       <div class="port-data-note mt-3">
-        <i class="bi bi-info-circle me-1"></i>代表測站以 O-B0076-001 測站座標挑選各港港心 35 公里內最近浮標站與潮位站；Open-Meteo 預報為同一小時（最接近觀測時間）之網格預報值，僅供對照。缺測欄位（例如浮標站無潮位、潮位站無浪高、最新時段全數缺測）一律顯示「—／缺測」，不顯示 -99 或假 0。
+        <i class="bi bi-info-circle me-1"></i>代表測站以 O-B0076-001 測站座標挑選各港港心 35 公里內最近浮標站與潮位站（9 港 18 主站）；另登錄 4 個備援浮標站，主站無有效浮標值或最新時段浪高／海溫缺測且有備援站有效觀測時，明示「備援測站：…（距港心 … km）」改顯示備援，不冒充主站。Open-Meteo 預報為同一小時（最接近觀測時間）之網格預報值，僅供對照。缺測欄位（例如浮標站無潮位、潮位站無浪高、最新時段全數缺測）一律顯示「—／缺測」，不顯示 -99 或假 0。
       </div>
     <?php endif; ?>
   </div>

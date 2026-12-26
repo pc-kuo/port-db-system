@@ -846,10 +846,17 @@ function gis_prepare_49099($decoded, array $portsGeo): array
     $duplicates = 0;
     $skipped = 0;
     $polygonRadiusNm = 0;
+    $polygonRadiusM = 0;
     $polygonFourPoint = 0;
     $pointCount = 0;
     $degradedCount = 0;
-    $degradedReasons = ['radius_m' => 0, 'other' => 0, 'fourpoint_failed' => 0, 'center_invalid' => 0];
+    $degradedReasons = [
+        'radius_m' => 0,
+        'other' => 0,
+        'fourpoint_failed' => 0,
+        'center_invalid' => 0,
+        'line_buffer' => 0,
+    ];
     $nearCounts = gis_near_counts_init($portsGeo);
 
     foreach ($decoded as $record) {
@@ -889,6 +896,10 @@ function gis_prepare_49099($decoded, array $portsGeo): array
 
         $isFourPoint = str_contains($rangeText, '四點')
             || preg_match('/A\s*[、,，]\s*B\s*[、,，]\s*C\s*[、,，]\s*D/u', $rangeText) === 1;
+        // id 43「以A、B兩點所連成之標示直線周圍1000公尺以內水域均屬之」為直線緩衝，
+        // 無單一中心半徑語意，保守維持中心 Point（不臆造多邊形）。
+        $isLineBuffer = str_contains($rangeText, '直線')
+            && preg_match('/A\s*[、,，]\s*B\s*兩點/u', $rangeText) === 1;
 
         if (preg_match('/半徑\s*([0-9]+(?:\.[0-9]+)?)\s*浬/u', $rangeText, $radiusMatch) === 1) {
             $radiusNm = (float) $radiusMatch[1];
@@ -899,6 +910,21 @@ function gis_prepare_49099($decoded, array $portsGeo): array
             } else {
                 $isDegraded = true;
                 $degradedReasons['center_invalid']++;
+            }
+        } elseif (preg_match('/半徑\s*([0-9]+(?:\.[0-9]+)?)\s*公尺/u', $rangeText, $radiusMMatch) === 1) {
+            // 階段 8D：「半徑 X 公尺」7 種文字變體（有／無逗號、範圍內／範圍以內水域均屬之）
+            // 皆以中心點展開 32 邊形閉合 WGS84 Polygon；半徑防呆 1～50,000 公尺。
+            $radiusM = (float) $radiusMMatch[1];
+            if ($centerLat !== null && $centerLng !== null && $radiusM >= 1.0 && $radiusM <= 50000.0) {
+                $geometryType = 'POLYGON';
+                $geojsonArray = gis_circle_polygon($centerLat, $centerLng, $radiusM, 32);
+                $polygonRadiusM++;
+            } elseif ($centerLat === null || $centerLng === null) {
+                $isDegraded = true;
+                $degradedReasons['center_invalid']++;
+            } else {
+                $isDegraded = true;
+                $degradedReasons['radius_m']++;
             }
         } elseif ($isFourPoint) {
             if (count($centerPoints) === 4) {
@@ -914,6 +940,9 @@ function gis_prepare_49099($decoded, array $portsGeo): array
                 $isDegraded = true;
                 $degradedReasons['fourpoint_failed']++;
             }
+        } elseif ($isLineBuffer) {
+            $isDegraded = true;
+            $degradedReasons['line_buffer']++;
         } else {
             $isDegraded = true;
             if (preg_match('/半徑\s*[0-9]+(?:\.[0-9]+)?\s*公尺/u', $rangeText) === 1) {
@@ -981,8 +1010,9 @@ function gis_prepare_49099($decoded, array $portsGeo): array
             'duplicates_skipped' => $duplicates,
             'skipped' => $skipped,
             'polygon_radius_nm' => $polygonRadiusNm,
+            'polygon_radius_m' => $polygonRadiusM,
             'polygon_fourpoint' => $polygonFourPoint,
-            'polygon' => $polygonRadiusNm + $polygonFourPoint,
+            'polygon' => $polygonRadiusNm + $polygonRadiusM + $polygonFourPoint,
             'point' => $pointCount,
             'degraded' => $degradedCount,
             'degraded_reasons' => $degradedReasons,
@@ -1277,19 +1307,21 @@ function gis_49099_success_note(int $downloadBytes, array $stats, array $import)
         '重複略過=' . (int) ($stats['duplicates_skipped'] ?? 0),
         'Polygon=' . (int) ($stats['polygon'] ?? 0)
             . '（半徑浬 32 邊形=' . (int) ($stats['polygon_radius_nm'] ?? 0)
+            . '、半徑公尺 32 邊形=' . (int) ($stats['polygon_radius_m'] ?? 0)
             . '、四點多邊形=' . (int) ($stats['polygon_fourpoint'] ?? 0) . '）',
         'Point=' . (int) ($stats['point'] ?? 0),
         '降級=' . (int) ($stats['degraded'] ?? 0)
-            . '（半徑公尺=' . (int) ($reasons['radius_m'] ?? 0)
+            . '（半徑公尺無效=' . (int) ($reasons['radius_m'] ?? 0)
             . '、其他=' . (int) ($reasons['other'] ?? 0)
             . '、四點解析失敗=' . (int) ($reasons['fourpoint_failed'] ?? 0)
-            . '、中心無效=' . (int) ($reasons['center_invalid'] ?? 0) . '）',
+            . '、中心無效=' . (int) ($reasons['center_invalid'] ?? 0)
+            . '、A/B 直線緩衝=' . (int) ($reasons['line_buffer'] ?? 0) . '）',
         '最近港分布：' . implode('、', $nearParts),
         '新增=' . (int) ($import['inserted'] ?? 0),
         '更新=' . (int) ($import['updated'] ?? 0),
         '未變更=' . (int) ($import['unchanged'] ?? 0),
         '處理筆數=' . (int) ($stats['unique_rows'] ?? 0),
-        '註記：半徑浬產生 32 邊形閉合 Polygon；四點型完整解析 4 組 DMS 才產生 Polygon，其餘保守降級中心 Point',
+        '註記：半徑浬與半徑公尺（1～50,000 公尺防呆）皆產生 32 邊形閉合 Polygon；四點型完整解析 4 組 DMS 才產生 Polygon；A/B 直線緩衝（無單一中心半徑）維持中心 Point',
     ];
     return implode('；', $parts);
 }
@@ -1300,10 +1332,16 @@ function gis_49099_success_note(int $downloadBytes, array $stats, array $import)
  * @param PDO $pdo
  * @param bool $dryRun 只下載至暫存檔驗證與解析並刪除，不覆蓋 raw、不寫 DB 與 sync_logs
  * @param array<int, mixed>|null $onlySources null 執行全部 2 來源；陣列可只篩選指定合法代號
+ * @param string|null $localFile 階段 8D 最小本地檔案模式：僅限 --sources=49099，
+ *                               以既有本地 raw JSON 重跑（不發外部 HTTP 請求）
  * @return array<string, mixed>
  */
-function sync_gis_open_data(PDO $pdo, bool $dryRun = false, ?array $onlySources = null): array
-{
+function sync_gis_open_data(
+    PDO $pdo,
+    bool $dryRun = false,
+    ?array $onlySources = null,
+    ?string $localFile = null
+): array {
     $startedAt = date('Y-m-d H:i:s');
     $allSources = gis_open_data_sources();
     $normalizedOnlySources = gis_open_data_normalize_source_keys($onlySources);
@@ -1314,6 +1352,19 @@ function sync_gis_open_data(PDO $pdo, bool $dryRun = false, ?array $onlySources 
         foreach ($normalizedOnlySources as $sourceKey) {
             $sources[$sourceKey] = $allSources[$sourceKey];
         }
+    }
+    $localFilePath = null;
+    $localFileLabel = '';
+    if ($localFile !== null) {
+        if ($normalizedOnlySources !== ['49099']) {
+            throw new InvalidArgumentException('--local-file 僅支援 --sources=49099 的本地重跑模式。');
+        }
+        $resolvedLocal = realpath($localFile);
+        if ($resolvedLocal === false || !is_file($resolvedLocal) || !is_readable($resolvedLocal)) {
+            throw new InvalidArgumentException('--local-file 指定的本地檔案不存在或不可讀。');
+        }
+        $localFilePath = $resolvedLocal;
+        $localFileLabel = 'local-file:' . basename($resolvedLocal);
     }
     $rawDir = gis_open_data_raw_dir();
     if (!is_dir($rawDir) && !@mkdir($rawDir, 0775, true)) {
@@ -1354,12 +1405,24 @@ function sync_gis_open_data(PDO $pdo, bool $dryRun = false, ?array $onlySources 
                 throw new RuntimeException('來源定義不完整（缺少 url／raw_file）。');
             }
 
-            $download = gis_open_data_download($url, $tmpPath, $timeout, $followRedirect, $maxRedirects);
-            $downloadBytes = (int) ($download['bytes'] ?? 0);
-            $effectiveUrl = (string) ($download['effective_url'] ?? '');
-            $redirectCount = (int) ($download['redirect_count'] ?? 0);
-            if (!$download['ok']) {
-                throw new RuntimeException((string) ($download['error'] ?? '下載失敗'));
+            if ($localFilePath !== null) {
+                if ($sourceKey !== '49099') {
+                    throw new RuntimeException('--local-file 僅支援 49099 來源。');
+                }
+                if (!@copy($localFilePath, $tmpPath)) {
+                    throw new RuntimeException('本地檔案複製至暫存檔失敗：' . basename($localFilePath));
+                }
+                $downloadBytes = (int) (@filesize($tmpPath) ?: 0);
+                $effectiveUrl = $localFileLabel;
+                $redirectCount = 0;
+            } else {
+                $download = gis_open_data_download($url, $tmpPath, $timeout, $followRedirect, $maxRedirects);
+                $downloadBytes = (int) ($download['bytes'] ?? 0);
+                $effectiveUrl = (string) ($download['effective_url'] ?? '');
+                $redirectCount = (int) ($download['redirect_count'] ?? 0);
+                if (!$download['ok']) {
+                    throw new RuntimeException((string) ($download['error'] ?? '下載失敗'));
+                }
             }
 
             gis_open_data_assert_not_html($tmpPath);
@@ -1453,7 +1516,7 @@ function sync_gis_open_data(PDO $pdo, bool $dryRun = false, ?array $onlySources 
         $results[$sourceKey] = [
             'source_name' => $sourceName,
             'label' => $label,
-            'url' => $url,
+            'url' => $localFilePath !== null ? $localFileLabel : $url,
             'raw_file' => $rawFile,
             'status' => $status,
             'download_bytes' => $downloadBytes,
@@ -1505,6 +1568,7 @@ function gis_open_data_cli_main(array $argv = []): int
 {
     $dryRun = false;
     $onlySources = null;
+    $localFile = null;
     foreach (array_slice($argv, 1) as $arg) {
         $argStr = (string) $arg;
         if ($argStr === '--dry-run') {
@@ -1517,14 +1581,21 @@ function gis_open_data_cli_main(array $argv = []): int
                 fwrite(STDERR, '來源參數錯誤：' . $e->getMessage() . PHP_EOL);
                 return 2;
             }
+        } elseif (str_starts_with($argStr, '--local-file=')) {
+            $localFile = substr($argStr, 13);
+            if ($localFile === '') {
+                fwrite(STDERR, '參數錯誤：--local-file= 不可為空。' . PHP_EOL);
+                return 2;
+            }
         } elseif ($argStr === '--help' || $argStr === '-h') {
-            echo '用法：php scripts/sync_gis_open_data.php [--dry-run] [--sources=179037,49099]' . PHP_EOL;
+            echo '用法：php scripts/sync_gis_open_data.php [--dry-run] [--sources=179037,49099] [--local-file=路徑]' . PHP_EOL;
             echo '  --dry-run      只下載至暫存檔驗證與解析並刪除，不覆蓋 database/raw、不寫入 DB／sync_logs' . PHP_EOL;
             echo '  --sources=清單 以逗號篩選來源（合法代號：179037、49099；未傳預設全部）' . PHP_EOL;
+            echo '  --local-file=路徑 僅搭配 --sources=49099：以既有本地 raw JSON 重跑（不發外部 HTTP 請求）' . PHP_EOL;
             echo '  無參數         正式下載、驗證、原子替換 raw 並以 Prepared Statement 逐筆冪等 Upsert，逐來源寫入 sync_logs' . PHP_EOL;
             return 0;
         } else {
-            fwrite(STDERR, '不支援的參數：' . $argStr . '（可使用 --dry-run、--sources=清單或 --help）' . PHP_EOL);
+            fwrite(STDERR, '不支援的參數：' . $argStr . '（可使用 --dry-run、--sources=清單、--local-file=路徑或 --help）' . PHP_EOL);
             return 2;
         }
     }
@@ -1535,6 +1606,9 @@ function gis_open_data_cli_main(array $argv = []): int
     if ($onlySources !== null) {
         echo '來源篩選：' . implode(',', $onlySources) . PHP_EOL;
     }
+    if ($localFile !== null) {
+        echo '本地重跑模式：' . $localFile . '（不發外部 HTTP 請求）' . PHP_EOL;
+    }
 
     try {
         $pdo = db();
@@ -1544,7 +1618,7 @@ function gis_open_data_cli_main(array $argv = []): int
     }
 
     try {
-        $result = sync_gis_open_data($pdo, $dryRun, $onlySources);
+        $result = sync_gis_open_data($pdo, $dryRun, $onlySources, $localFile);
     } catch (InvalidArgumentException $e) {
         fwrite(STDERR, '來源參數錯誤：' . $e->getMessage() . PHP_EOL);
         return 2;

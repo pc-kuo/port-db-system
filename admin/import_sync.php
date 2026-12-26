@@ -440,7 +440,7 @@ $healthDefinitions = [
         'ok_detail' => '3 小時內成功',
         'source_names' => ['CWA_O-B0075-001'],
         'description' => '中央氣象署即時海況／潮位數值觀測（浪高、週期、海溫、潮位、風速）',
-        'note' => '階段 8C-2 已擴充為 9 港 18 站代表測站（port_cwa_stations／O-B0076-001 35 公里內最近測站）；缺測值清洗為 NULL',
+        'note' => '階段 8D 已擴充為 9 港 18 主站＋4 備援浮標站（共 22 站，port_cwa_stations／O-B0076-001 測站中繼資料）；缺測值清洗為 NULL',
     ],
     [
         'key' => 'monthly_8365',
@@ -1318,7 +1318,7 @@ require __DIR__ . '/../includes/header.php';
           </button>
         </form>
         <div class="port-data-note mt-2">
-          <i class="bi bi-info-circle me-1"></i>179037 由 Daily 排程（每日 04:15）同步，49099 由 Annual 排程 Step 2（每季 1 日 04:00）同步；地圖頁透過 <code>public/api_gis.php</code>（階段 8C-2 已支援 ALL＋9 港白名單）動態載入圖層，不將全部筆數直接內嵌 HTML。中央氣象署即時海況／潮位已併入 Hourly 排程（每小時 :07，9 港 18 站）；<code>public/api_live.php</code> 已提供 9 港 <code>ports_summary</code> 與免 F5 自動刷新（每 60 秒）。
+          <i class="bi bi-info-circle me-1"></i>179037 由 Daily 排程（每日 04:15）同步，49099 由 Annual 排程 Step 2（每季 1 日 04:00）同步；地圖頁透過 <code>public/api_gis.php</code>（階段 8C-2 已支援 ALL＋9 港白名單）動態載入圖層，不將全部筆數直接內嵌 HTML。中央氣象署即時海況／潮位已併入 Hourly 排程（每小時 :07，9 港 18 主站＋4 備援浮標站共 22 站）；<code>public/api_live.php</code> 已提供 9 港 <code>ports_summary</code> 與免 F5 自動刷新（每 60 秒）。
         </div>
       </div>
     </div>
@@ -1329,7 +1329,7 @@ require __DIR__ . '/../includes/header.php';
         <p class="small text-muted mb-3">
           以 <code>config/config.local.php</code> 的 <code>cwa_api_key</code> 作為 <code>Authorization</code> 標頭呼叫中央氣象署 OpenData API（不將授權碼放入 URL、不寫入日誌或錯誤訊息）。
           實測 O-B0076-001（<code>fileapi</code>，追蹤重導向僅允許 HTTPS）僅含 84 站測站中繼資料與狀態、無數值觀測；O-B0075-001（<code>rest/datastore</code>）提供 85 站逐時海況／潮位數值。
-          同步時以 O-B0076-001 座標與 <code>port_cwa_stations</code> 動態挑選 9 港（18 站）港心 35 公里內最近代表浮標站與潮位站，
+          同步時以 O-B0076-001 座標與 <code>port_cwa_stations</code> 動態挑選 9 港 18 主站＋4 備援浮標站（共 22 站）；前台主站優先，必要時明示「備援測站：…（距港心 … km）」不冒充主站，
           清洗 <code>None</code>／<code>-</code>／<code>-99</code>／<code>-999</code> 等缺測值為 <code>NULL</code> 後，以 Prepared Statement 冪等 Upsert 至 <code>marine_observations</code>；失敗不覆蓋既有資料，逐來源寫入 <code>sync_logs</code>（<code>CWA_O-B0076-001</code>／<code>CWA_O-B0075-001</code>）。
         </p>
         <?php if (is_array($cwaStats)): ?>
@@ -1384,7 +1384,7 @@ require __DIR__ . '/../includes/header.php';
                 <tr>
                   <td><code>PortDbSystem_Sync_Hourly</code></td>
                   <td>每小時 :07</td>
-                  <td><code>scripts\run_sync_scheduled.bat</code>（9 港 Open-Meteo＋既有 17017／17018＋7 港 tpnet T5／T6／T7＋9 港 18 站中央氣象署 O-B0076-001／O-B0075-001）</td>
+                  <td><code>scripts\run_sync_scheduled.bat</code>（9 港 Open-Meteo＋既有 17017／17018＋7 港 tpnet T5／T6／T7＋9 港 18 主站＋4 備援站中央氣象署 O-B0076-001／O-B0075-001）</td>
                   <td><code>logs\sync_scheduled.log</code>／<code>logs\sync_scheduled.lock</code></td>
                 </tr>
                 <tr>

@@ -125,7 +125,7 @@ try {
     $stmt->execute();
     $berthRows = $stmt->fetchAll();
 
-    // 階段 7C-2／8C-2：中央氣象署即時海況／潮位實測對照（動態 9 港 18 站，可依 ?port= 篩選）
+    // 階段 7C-2／8C-2／8D：中央氣象署即時海況／潮位實測對照（動態 9 港 18 主站＋4 備援站，可依 ?port= 篩選）
     $allMarineComparison = marine_comparison_data($pdo);
     if ($allMarineComparison === null) {
         $cwaComparison = null;
@@ -557,7 +557,7 @@ require __DIR__ . '/../includes/header.php';
 <!-- 階段 7C-2：中央氣象署即時海況／潮位實測對照 -->
 <div class="card port-card mb-4">
   <div class="port-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-    <span><i class="bi bi-water me-1"></i>中央氣象署即時海況／潮位實測對照（9 港 18 站代表測站）</span>
+    <span><i class="bi bi-water me-1"></i>中央氣象署即時海況／潮位實測對照（9 港 18 主站＋4 備援站）</span>
     <span class="small text-muted fw-normal">實測：marine_observations（O-B0075-001 數值；O-B0076-001 測站中繼資料）｜預報：Open-Meteo weather_forecasts</span>
   </div>
   <div class="card-body">
@@ -594,14 +594,24 @@ require __DIR__ . '/../includes/header.php';
                   $row = is_array($station['row'] ?? null) ? $station['row'] : [];
                   $forecast = is_array($station['forecast'] ?? null) ? $station['forecast'] : null;
                   $isMissing = marine_is_missing_station($station);
+                  $isBackup = marine_station_is_backup($station);
                 ?>
                 <tr>
                   <td>
                     <div class="fw-semibold"><?= h((string) $portEntry['port_name']) ?> <span class="text-muted fw-normal">（<?= h((string) $portCode) ?>）</span></div>
-                    <div class="small"><?= h($obsTypeLabel) ?>：<?= h((string) ($row['station_name'] ?? '—')) ?>
-                      <span class="text-muted">（<?= h((string) ($row['station_id'] ?? '—')) ?>，距港心 <?= h(marine_format_value($row['distance_km'] ?? null, 2, ' km')) ?>）</span>
+                    <div class="small">
+                      <?php if ($isBackup): ?>
+                        <?= h($obsTypeLabel) ?>：<span class="text-info-emphasis">備援測站：<?= h((string) ($row['station_name'] ?? '—')) ?>（距港心 <?= h(marine_format_value($row['distance_km'] ?? null, 2, ' km')) ?>）</span>
+                        <span class="text-muted">（<?= h((string) ($row['station_id'] ?? '—')) ?>；主站 <?= h((string) ($station['primary_station_id'] ?? '—')) ?> <?= h((string) ($station['fallback_reason_label'] ?? '主站無有效浮標值')) ?>）</span>
+                      <?php else: ?>
+                        <?= h($obsTypeLabel) ?>：<?= h((string) ($row['station_name'] ?? '—')) ?>
+                        <span class="text-muted">（<?= h((string) ($row['station_id'] ?? '—')) ?>，距港心 <?= h(marine_format_value($row['distance_km'] ?? null, 2, ' km')) ?>）</span>
+                      <?php endif; ?>
                     </div>
-                    <span class="badge <?= $isMissing ? 'text-bg-secondary' : 'port-badge-live' ?>"><?= h($isMissing ? '缺測' : '氣象署實測') ?></span>
+                    <span class="badge <?= $isMissing ? 'text-bg-secondary' : ($isBackup ? 'text-bg-info' : 'port-badge-live') ?>"><?= h($isMissing ? '缺測' : ($isBackup ? '備援實測' : '氣象署實測')) ?></span>
+                    <?php if ($isBackup): ?>
+                      <span class="small text-muted ms-1">此為備援測站，非主站數值</span>
+                    <?php endif; ?>
                   </td>
                   <td class="small text-nowrap">
                     <?php $obsTimeRaw = (string) ($station['obs_time'] ?? ''); ?>
@@ -657,7 +667,7 @@ require __DIR__ . '/../includes/header.php';
         </table>
       </div>
       <div class="port-data-note mt-3">
-        <i class="bi bi-info-circle me-1"></i>代表測站由 <code>port_cwa_stations</code> 與 O-B0076-001 測站中繼資料動態挑選各港港心 35 公里內最近浮標站與潮位站（9 港共 18 站）；
+        <i class="bi bi-info-circle me-1"></i>代表測站由 <code>port_cwa_stations</code> 與 O-B0076-001 測站中繼資料動態挑選各港港心 35 公里內最近浮標站與潮位站（9 港共 18 主站）；另登錄 4 個備援浮標站，主站無有效浮標值或最新時段浪高／海溫缺測且有備援站有效觀測時，明示「備援測站：…（距港心 … km）」改顯示備援，不冒充主站。
         Open-Meteo 預報為最接近觀測時間之網格預報值。缺測值（None／-／-99／-999）一律清洗為 NULL，前台誠實顯示「—／缺測」，不顯示 -99 或假 0。
       </div>
     <?php endif; ?>

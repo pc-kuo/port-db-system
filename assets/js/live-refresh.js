@@ -507,6 +507,9 @@
       if (buoy && buoy.all_missing) {
         buoyText += '（缺測）';
       }
+      if (buoy && buoy.is_backup && !buoy.all_missing) {
+        buoyText += '（備援）';
+      }
       var tideText = tide && !tide.all_missing ? marineValue(tide.tide_height_m, 2, ' m') : '—';
       if (tide && tide.all_missing) {
         tideText += '（缺測）';
@@ -558,20 +561,39 @@
 
         var stationHeader = el('div', 'd-flex flex-wrap justify-content-between align-items-center gap-1 mb-1');
         var nameLine = el('div', 'fw-semibold small');
-        nameLine.appendChild(document.createTextNode(obsLabel + '：' + (station.station_name || '—')));
-        nameLine.appendChild(el(
-          'span',
-          'text-muted',
-          '（' + (station.station_id || '—') + '，距港心 ' + marineValue(station.distance_km, 2, ' km') + '）'
-        ));
+        var isBackup = station.is_backup === true;
+        if (isBackup) {
+          nameLine.appendChild(document.createTextNode(obsLabel + '：'));
+          nameLine.appendChild(el(
+            'span',
+            'text-info-emphasis',
+            '備援測站：' + (station.station_name || '—') + '（距港心 ' + marineValue(station.distance_km, 2, ' km') + '）'
+          ));
+          nameLine.appendChild(el(
+            'span',
+            'text-muted',
+            '（' + (station.station_id || '—') + '；主站 ' + (station.primary_station_id || '—') + ' '
+              + (station.fallback_reason_label || '主站無有效浮標值') + '）'
+          ));
+        } else {
+          nameLine.appendChild(document.createTextNode(obsLabel + '：' + (station.station_name || '—')));
+          nameLine.appendChild(el(
+            'span',
+            'text-muted',
+            '（' + (station.station_id || '—') + '，距港心 ' + marineValue(station.distance_km, 2, ' km') + '）'
+          ));
+        }
         stationHeader.appendChild(nameLine);
         stationHeader.appendChild(badge(
-          station.all_missing ? 'text-bg-secondary' : 'port-badge-live',
-          station.all_missing ? '缺測' : '氣象署實測'
+          station.all_missing ? 'text-bg-secondary' : (isBackup ? 'text-bg-info' : 'port-badge-live'),
+          station.all_missing ? '缺測' : (isBackup ? '備援實測' : '氣象署實測')
         ));
         wrap.appendChild(stationHeader);
 
         var meta = '觀測時間：' + fmtShortDateTime(station.obs_time);
+        if (isBackup) {
+          meta += '｜此為備援測站，非主站數值';
+        }
         if (station.latest_is_missing) {
           meta += '｜最新時段 ' + fmtShortDateTime(station.latest_obs_time) + ' 全數缺測，改顯示最近有效觀測';
         }
@@ -594,7 +616,7 @@
     var note = el('div', 'port-data-note mt-3');
     note.appendChild(el('i', 'bi bi-info-circle me-1'));
     note.appendChild(document.createTextNode(
-      '代表測站以 O-B0076-001 測站座標挑選各港港心 35 公里內最近浮標站與潮位站；Open-Meteo 預報為同一小時（最接近觀測時間）之網格預報值，僅供對照。缺測欄位（例如浮標站無潮位、潮位站無浪高、最新時段全數缺測）一律顯示「—／缺測」，不顯示 -99 或假 0。'
+      '代表測站以 O-B0076-001 測站座標挑選各港港心 35 公里內最近浮標站與潮位站（9 港 18 主站）；另登錄 4 個備援浮標站，主站無有效浮標值或最新時段浪高／海溫缺測且有備援站有效觀測時，明示「備援測站：…（距港心 … km）」改顯示備援，不冒充主站。Open-Meteo 預報為同一小時（最接近觀測時間）之網格預報值，僅供對照。缺測欄位（例如浮標站無潮位、潮位站無浪高、最新時段全數缺測）一律顯示「—／缺測」，不顯示 -99 或假 0。'
     ));
     host.appendChild(note);
   }

@@ -11,7 +11,7 @@ declare(strict_types=1);
  * - 全部透過 PDO Prepared Statements 查詢公開非敏感資料。
  * - kpis 的既有首頁核心數字（movement_total／on_time_cnt／evaluated_cnt／
  *   on_time_rate／max_wave_48h／active_incidents）與 public/index.php 計算口徑一致。
- * - marine 呼叫 includes/marine_helpers.php 共用查詢（動態 9 港 18 站），缺測以 null 表示，不輸出 -99。
+ * - marine 呼叫 includes/marine_helpers.php 共用查詢（動態 9 港 18 主站 + 4 備援站），缺測以 null 表示，不輸出 -99；備援站以 is_backup 標記。
  * - ports_summary 提供 9 港分類、近期動態數、有效礙航布告、碼頭數、月報覆蓋與代表測站海象摘要。
  * - last_sync 僅輸出公開來源標籤與最近成功時間，排除 TEST_FAILURE:*，不輸出錯誤訊息或 URL。
  * - 發生例外僅寫入伺服器端 error_log，回應泛用 500 JSON，不暴露 SQL／堆疊細節。
@@ -377,6 +377,12 @@ try {
                     'latest_obs_time' => (string) ($station['latest_obs_time'] ?? ''),
                     'latest_is_missing' => (bool) ($station['latest_is_missing'] ?? false),
                     'all_missing' => (bool) ($station['all_missing'] ?? false),
+                    'is_backup' => (bool) ($station['is_backup'] ?? false),
+                    'station_role' => (string) ($station['station_role'] ?? 'PRIMARY'),
+                    'fallback_reason' => api_live_nullable_str($station['fallback_reason'] ?? null),
+                    'fallback_reason_label' => api_live_nullable_str($station['fallback_reason_label'] ?? null),
+                    'primary_station_id' => api_live_nullable_str($station['primary_station_id'] ?? null),
+                    'primary_station_name' => api_live_nullable_str($station['primary_station_name'] ?? null),
                     'observed' => $observed,
                     'forecast' => $forecastOut,
                     'diff' => [
@@ -548,6 +554,9 @@ try {
                     'latest_obs_time' => $station['latest_obs_time'] ?? null,
                     'latest_is_missing' => (bool) ($station['latest_is_missing'] ?? false),
                     'all_missing' => (bool) ($station['all_missing'] ?? false),
+                    'is_backup' => (bool) ($station['is_backup'] ?? false),
+                    'station_role' => (string) ($station['station_role'] ?? 'PRIMARY'),
+                    'primary_station_id' => $station['primary_station_id'] ?? null,
                     'wave_height_m' => $observed['wave_height_m'] ?? null,
                     'wave_period_s' => $observed['wave_period_s'] ?? null,
                     'tide_height_m' => $observed['tide_height_m'] ?? null,
