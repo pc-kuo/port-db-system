@@ -8,10 +8,10 @@
           <i class="bi bi-database-check me-1"></i><?= h(SITE_NAME) ?>
         </div>
         <p class="mb-1 small">
-          <span class="text-white-50">資料來源聲明：</span>本系統示範資料依政府資料開放平臺常見格式建置，海象預報欄位對應 Open-Meteo 公開 API（Wave、Sea Surface Temperature）；正式資料仍以各政府機關與 Open-Meteo 官方公告為準。
+          <span class="text-white-50">資料來源聲明：</span>本系統已清除示範業務／航區資料，僅保留官方／外部公開資料（港務 OpenData、交通部航港局、中央氣象署、Open-Meteo 等）、系統測試帳號與稽核紀錄；正式資料仍以各政府機關與 Open-Meteo 官方公告為準。
         </p>
         <p class="mb-0 small text-white-50">
-          本系統為教學示範用途，部分資料由程式模擬產生，不得作為實際航行安全或商業營運決策之唯一依據。
+          本系統為教學與研究用途，不得作為實際航行安全或商業營運決策之唯一依據。
         </p>
       </div>
       <div class="col-lg-5 small text-lg-end text-white-50">

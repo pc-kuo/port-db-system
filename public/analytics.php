@@ -19,6 +19,7 @@ $selectedYear = (int) date('Y');
 $monthlyRows = [];
 $longTermRows = [];
 $berthRows = [];
+$berthHasAllocations = false;
 $cwaComparison = null;
 $allPorts = [];
 $validPortCodes = [];
@@ -113,17 +114,22 @@ try {
     $stmt->execute();
     $longTermRows = $stmt->fetchAll();
 
-    // 核准排程時數前 10 名碼頭
-    $stmt = $pdo->prepare(
-        'SELECT berth_id, port_id, port_name, berth_code, berth_name, category,
-                length_m, depth_m, berth_status, approved_alloc_count, reserved_hours
-           FROM v_berth_utilization
-          ORDER BY reserved_hours DESC, berth_code ASC
-          LIMIT :limit'
-    );
-    $stmt->bindValue(':limit', 10, PDO::PARAM_INT);
+    // 核准排程時數前 10 名碼頭（階段 8F：尚無正式 APPROVED 排程時不顯示全數 0 的假排行）
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM berth_allocations WHERE status = 'APPROVED'");
     $stmt->execute();
-    $berthRows = $stmt->fetchAll();
+    $berthHasAllocations = (int) $stmt->fetchColumn() > 0;
+    if ($berthHasAllocations) {
+        $stmt = $pdo->prepare(
+            'SELECT berth_id, port_id, port_name, berth_code, berth_name, category,
+                    length_m, depth_m, berth_status, approved_alloc_count, reserved_hours
+               FROM v_berth_utilization
+              ORDER BY reserved_hours DESC, berth_code ASC
+              LIMIT :limit'
+        );
+        $stmt->bindValue(':limit', 10, PDO::PARAM_INT);
+        $stmt->execute();
+        $berthRows = $stmt->fetchAll();
+    }
 
     // 階段 7C-2／8C-2／8D：中央氣象署即時海況／潮位實測對照（動態 9 港 18 主站＋4 備援站，可依 ?port= 篩選）
     $allMarineComparison = marine_comparison_data($pdo);
@@ -787,7 +793,7 @@ require __DIR__ . '/../includes/header.php';
     <?php if ($berthRows === []): ?>
       <div class="port-empty-state">
         <i class="bi bi-inbox"></i>
-        <div class="fw-semibold">目前尚無碼頭使用率資料</div>
+        <div class="fw-semibold">目前尚無正式靠泊排程紀錄</div>
       </div>
     <?php else: ?>
       <div class="port-chart-box">

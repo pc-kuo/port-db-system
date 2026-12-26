@@ -7,6 +7,7 @@ require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/csrf.php';
 require_once __DIR__ . '/../includes/db.php';
 require_once __DIR__ . '/../includes/admin_helpers.php';
+require_once __DIR__ . '/../includes/marine_helpers.php';
 
 start_session();
 require_login();
@@ -156,9 +157,49 @@ require __DIR__ . '/../includes/header.php';
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
       <div>
         <h1 class="port-section-title fs-4 mb-1"><i class="bi bi-sliders me-2"></i>預警規則設定</h1>
-        <p class="text-muted small mb-0">僅系統管理員可維護；更新將由資料庫 TRIGGER 自動寫入 audit_logs。</p>
+        <p class="text-muted small mb-0">僅系統管理員可維護；浪高分級依據 WMO Sea State Code；更新將由資料庫 TRIGGER 自動寫入 audit_logs。</p>
       </div>
       <span class="badge port-admin-only-badge">管理員專區</span>
+    </div>
+
+    <?php $waveBasis = marine_wave_alert_basis(); ?>
+    <div class="card port-card mb-4">
+      <div class="port-card-header">
+        <i class="bi bi-water me-1"></i>浪高分級依據與免責聲明
+      </div>
+      <div class="card-body">
+        <p class="small mb-3">
+          系統浪高警戒分級採用 <strong><?= h((string) $waveBasis['source']) ?></strong>，以海象代碼門檻作為港區海象燈號與靠泊排程海象警示（<code>wave_warning</code>）之參考分級：
+        </p>
+        <div class="table-responsive">
+          <table class="table table-sm table-bordered small mb-0">
+            <thead class="table-light">
+              <tr>
+                <th>分級代碼</th>
+                <th>WMO Sea State Code</th>
+                <th>參考浪高門檻（m）</th>
+                <th>系統規則代碼</th>
+              </tr>
+            </thead>
+            <tbody>
+              <?php foreach ($waveBasis['levels'] as $level): ?>
+                <tr>
+                  <td>SS<?= h((string) $level['sea_state']) ?></td>
+                  <td><?= h((string) $level['label']) ?></td>
+                  <td><?= h(number_format((float) $level['threshold_m'], 2)) ?> m</td>
+                  <td><code><?= h((string) $level['rule_code']) ?></code></td>
+                </tr>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
+        </div>
+        <div class="port-data-note mt-3">
+          <i class="bi bi-exclamation-circle me-1"></i><?= h((string) $waveBasis['disclaimer']) ?>
+        </div>
+        <div class="small text-muted mt-2">
+          說明：<code>alert_rules</code> 資料表無說明文字欄位（階段 8F 維持零 DDL），完整依據與免責聲明由程式常數與本頁呈現；調整門檻時請確認仍符合分級定義。
+        </div>
+      </div>
     </div>
 
     <?php if ($formErrors !== []): ?>
@@ -191,6 +232,7 @@ require __DIR__ . '/../includes/header.php';
                   <th>規則代碼</th>
                   <th>適用碼頭類別</th>
                   <th>最大浪高（m）</th>
+                  <th>分級說明（WMO）</th>
                   <th>吃水安全餘裕（m）</th>
                   <th>船長比例上限</th>
                   <th>啟用</th>
@@ -205,6 +247,7 @@ require __DIR__ . '/../includes/header.php';
                     <td class="fw-semibold"><?= h((string) $rule['rule_code']) ?></td>
                     <td><?= h($categoryLabels[(string) $rule['berth_category']] ?? (string) $rule['berth_category']) ?></td>
                     <td><?= h(admin_format_number($rule['max_wave_height_m'], 2)) ?></td>
+                    <td><?= h(marine_wave_alert_level_label((float) $rule['max_wave_height_m'])) ?></td>
                     <td><?= h(admin_format_number($rule['draft_safety_margin_m'], 2)) ?></td>
                     <td><?= h(admin_format_number($rule['length_ratio_limit'], 2)) ?></td>
                     <td>
@@ -275,7 +318,7 @@ require __DIR__ . '/../includes/header.php';
               <a href="<?= h(BASE_URL . '/admin/rules.php') ?>" class="btn btn-outline-secondary">取消／重設</a>
             </div>
             <div class="port-data-note mt-2">
-              <i class="bi bi-info-circle me-1"></i>更新成功後，audit_logs 會由 trg_alert_rules_au TRIGGER 自動記錄更新前後值（old_data / new_data）。
+              <i class="bi bi-info-circle me-1"></i>規則代碼與適用碼頭類別（<code>ALL</code>）為系統分級識別，不由此表單修改；更新成功後，audit_logs 會由 trg_alert_rules_au TRIGGER 自動記錄更新前後值（old_data / new_data）。
             </div>
           </form>
         </div>

@@ -7,6 +7,7 @@ require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/csrf.php';
 require_once __DIR__ . '/../includes/db.php';
 require_once __DIR__ . '/../includes/admin_helpers.php';
+require_once __DIR__ . '/../includes/marine_helpers.php';
 
 /**
  * 核准排程交易：鎖定碼頭列、執行封閉／撞期／規格檢核、計算海象警示，通過後寫入並 commit。
@@ -90,24 +91,24 @@ function allocation_approve_transaction(PDO $pdo, array $data, int $selfId, int 
             ];
         }
 
-        // 讀取啟用中預警規則：優先匹配該碼頭類別，其次 ALL
+        // 讀取啟用中預警規則（階段 8F：WMO Sea State Code 分級，berth_category = ALL）
         $stmt = $pdo->prepare(
             "SELECT id, rule_code, berth_category, max_wave_height_m, draft_safety_margin_m, length_ratio_limit
                FROM alert_rules
               WHERE is_active = 1
-                AND (berth_category = :cat1 OR berth_category = 'ALL')
-              ORDER BY CASE WHEN berth_category = :cat2 THEN 0 ELSE 1 END, id ASC
-              LIMIT 1"
+                AND berth_category = 'ALL'
+              ORDER BY max_wave_height_m ASC, id ASC"
         );
-        $stmt->bindValue(':cat1', (string) $berth['category'], PDO::PARAM_STR);
-        $stmt->bindValue(':cat2', (string) $berth['category'], PDO::PARAM_STR);
         $stmt->execute();
-        $rule = $stmt->fetch();
+        $rules = $stmt->fetchAll();
 
         $waveWarning = 0;
         $warningMessage = '';
 
-        if ($rule !== false) {
+        if ($rules !== []) {
+            // 規格檢核沿用分級規則之吃水安全餘裕與船長比例上限（取最低門檻規則作為代表）
+            $rule = $rules[0];
+
             // ③ 船舶長度與吃水規格檢核（僅於船舶與碼頭對應欄位皆非 NULL 時檢核）
             if ($data['vessel_id'] !== null) {
                 $stmt = $pdo->prepare(
@@ -162,7 +163,7 @@ function allocation_approve_transaction(PDO $pdo, array $data, int $selfId, int 
                 }
             }
 
-            // ④ 海象預警（軟性）：查詢排程時段內最大預報浪高，超過門檻僅標記 wave_warning = 1 後仍可核准
+            // ④ 海象預警（軟性）：查詢排程時段內最大預報浪高，超過任一分級門檻僅標記 wave_warning = 1 後仍可核准
             $stmt = $pdo->prepare(
                 'SELECT MAX(wave_height_m)
                    FROM weather_forecasts
@@ -175,10 +176,18 @@ function allocation_approve_transaction(PDO $pdo, array $data, int $selfId, int 
             $stmt->execute();
             $maxWaveRaw = $stmt->fetchColumn();
             $maxWave = admin_to_float($maxWaveRaw);
-            if ($maxWave !== null && $maxWave > (float) $rule['max_wave_height_m']) {
+            $matchedRule = null;
+            if ($maxWave !== null) {
+                foreach ($rules as $candidate) {
+                    if ($maxWave > (float) $candidate['max_wave_height_m']) {
+                        $matchedRule = $candidate;
+                    }
+                }
+            }
+            if ($matchedRule !== null) {
                 $waveWarning = 1;
                 $warningMessage = '海象警示：排程時段內預報最大浪高 ' . $fmt($maxWave) . ' m，超過規則「'
-                    . $rule['rule_code'] . '」門檻 ' . $fmt($rule['max_wave_height_m'])
+                    . $matchedRule['rule_code'] . '」門檻 ' . $fmt($matchedRule['max_wave_height_m'])
                     . ' m，已自動標記 wave_warning = 1。';
             }
         }
@@ -287,7 +296,7 @@ $formData = [
 ];
 $editId = 0;
 
-// 取得碼頭與船舶選項（供表單與快速示範使用）
+// 取得碼頭與船舶選項（供表單與快速檢核示例使用）
 $berthOptions = [];
 $vesselOptions = [];
 try {
@@ -574,7 +583,7 @@ if ($method === 'POST') {
 
 $isEditMode = $editId > 0;
 
-// 快速示範衝突測試資料（由資料庫動態取得）
+// 快速衝突檢核示例資料（由資料庫動態取得）
 $demoApproved = null;
 $demoClosedBerth = null;
 $demoLongVessel = null;
@@ -624,7 +633,7 @@ try {
     $stmt->execute();
     $demoDeepVessel = $stmt->fetch() ?: null;
 } catch (Throwable $e) {
-    admin_log_db_error($e, '快速示範資料查詢');
+    admin_log_db_error($e, '快速檢核示例資料查詢');
 }
 
 $allocations = [];
@@ -659,7 +668,7 @@ require __DIR__ . '/../includes/header.php';
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
       <div>
         <h1 class="port-section-title fs-4 mb-1"><i class="bi bi-calendar2-check me-2"></i>船席指泊排程</h1>
-        <p class="text-muted small mb-0">核准（APPROVED）前自動以交易鎖定碼頭，依序檢核封閉狀態、撞期、船長／吃水與海象預警。</p>
+        <p class="text-muted small mb-0">核准（APPROVED）前自動以交易鎖定碼頭，依序檢核封閉狀態、撞期、船長／吃水與海象預警（WMO Sea State Code 浪高分級）。</p>
       </div>
       <?php if ($isEditMode): ?>
         <a href="<?= h(BASE_URL . '/admin/allocations.php') ?>" class="btn btn-sm btn-outline-secondary">
@@ -672,8 +681,8 @@ require __DIR__ . '/../includes/header.php';
       <div class="d-flex align-items-center gap-2 mb-2">
         <span class="port-demo-icon"><i class="bi bi-lightning-charge-fill"></i></span>
         <div>
-          <div class="fw-bold text-dark">快速示範衝突測試</div>
-          <div class="small text-muted">以下資料由資料庫即時取得，可用於 Demo 現場對照三種攔截與海象警示。</div>
+          <div class="fw-bold text-dark">快速衝突檢核示例</div>
+          <div class="small text-muted">以下資料由資料庫即時取得，可用於對照三種攔截與海象警示。</div>
         </div>
       </div>
       <div class="row g-2 small">
@@ -824,7 +833,7 @@ require __DIR__ . '/../includes/header.php';
           <div class="alert alert-danger m-3 mb-0" role="alert"><?= h($listError) ?></div>
         <?php elseif ($allocations === []): ?>
           <div class="port-empty-state">
-            <i class="bi bi-calendar-x"></i>目前尚無排程資料
+            <i class="bi bi-calendar-x"></i>目前尚無正式靠泊排程紀錄
           </div>
         <?php else: ?>
           <div class="table-responsive">

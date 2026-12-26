@@ -397,3 +397,212 @@ function marine_is_missing_station(?array $station): bool
 {
     return !is_array($station) || (bool) ($station['all_missing'] ?? false);
 }
+
+/**
+ * 階段 8F：浪高警戒分級依據（WMO Sea State Code／WMO-No. 306／Douglas Sea Scale）。
+ *
+ * alert_rules 資料表無說明文字欄位且本階段禁止 DDL，完整依據與免責聲明
+ * 由程式常數、admin/rules.php 與文件呈現，不宣稱已寫入資料庫說明欄。
+ *
+ * @return array<string, mixed>
+ */
+function marine_wave_alert_basis(): array
+{
+    return [
+        'source' => 'WMO Sea State Code（WMO-No. 306／Douglas Sea Scale）',
+        'disclaimer' => '依據：WMO Sea State Code（WMO-No. 306／Douglas Sea Scale）；屬海象浪高分級參考門檻，非單一商港法定封港或領港停航標準，實務仍須綜合船型、風級與各港公告。',
+        'levels' => [
+            [
+                'rule_code' => 'WAVE-SEA-STATE-4',
+                'sea_state' => 4,
+                'name' => 'Moderate',
+                'name_zh' => '中浪',
+                'short_label' => 'SS4 中浪',
+                'threshold_m' => 1.25,
+                'label' => 'Sea State 4 Moderate（中浪）起點',
+            ],
+            [
+                'rule_code' => 'WAVE-SEA-STATE-5',
+                'sea_state' => 5,
+                'name' => 'Rough',
+                'name_zh' => '大浪',
+                'short_label' => 'SS5 大浪',
+                'threshold_m' => 2.50,
+                'label' => 'Sea State 5 Rough（大浪）起點',
+            ],
+            [
+                'rule_code' => 'WAVE-SEA-STATE-6',
+                'sea_state' => 6,
+                'name' => 'Very rough',
+                'name_zh' => '巨浪',
+                'short_label' => 'SS6 巨浪',
+                'threshold_m' => 4.00,
+                'label' => 'Sea State 6 Very rough（巨浪）起點',
+            ],
+        ],
+    ];
+}
+
+/**
+ * 浪高分級免責聲明（完整字句）。
+ */
+function marine_wave_alert_disclaimer(): string
+{
+    $basis = marine_wave_alert_basis();
+    return (string) $basis['disclaimer'];
+}
+
+/**
+ * 讀取啟用中的浪高警戒規則（階段 8F 起為 WMO Sea State Code 分級，berth_category = ALL）。
+ *
+ * @return array<int, array{
+ *   id:int, rule_code:string, berth_category:string, max_wave_height_m:float,
+ *   draft_safety_margin_m:float, length_ratio_limit:float, is_active:int
+ * }>
+ */
+function marine_load_wave_alert_rules(PDO $pdo): array
+{
+    $stmt = $pdo->prepare(
+        "SELECT id, rule_code, berth_category, max_wave_height_m, draft_safety_margin_m,
+                length_ratio_limit, is_active
+           FROM alert_rules
+          WHERE is_active = 1
+            AND berth_category = 'ALL'
+          ORDER BY max_wave_height_m ASC, id ASC"
+    );
+    $stmt->execute();
+    $rules = [];
+    foreach ($stmt->fetchAll() as $row) {
+        $rules[] = [
+            'id' => (int) $row['id'],
+            'rule_code' => (string) $row['rule_code'],
+            'berth_category' => (string) $row['berth_category'],
+            'max_wave_height_m' => (float) $row['max_wave_height_m'],
+            'draft_safety_margin_m' => (float) $row['draft_safety_margin_m'],
+            'length_ratio_limit' => (float) $row['length_ratio_limit'],
+            'is_active' => (int) $row['is_active'],
+        ];
+    }
+    return $rules;
+}
+
+/**
+ * 依未來 48 小時最高浪高與啟用中分級規則判定海象燈號。
+ *
+ * @param array<int, array<string, mixed>> $rules
+ * @return array{
+ *   key:string, label:string, badge_class:string, card_class:string,
+ *   matched_rule:?array<string,mixed>, threshold:?float
+ * }
+ */
+function marine_wave_alert_status(?float $maxWave, array $rules): array
+{
+    if ($maxWave === null) {
+        return [
+            'key' => 'nodata',
+            'label' => '無資料',
+            'badge_class' => 'text-bg-secondary',
+            'card_class' => '',
+            'matched_rule' => null,
+            'threshold' => null,
+        ];
+    }
+    if ($rules === []) {
+        return [
+            'key' => 'norule',
+            'label' => '尚未設定門檻',
+            'badge_class' => 'text-bg-secondary',
+            'card_class' => '',
+            'matched_rule' => null,
+            'threshold' => null,
+        ];
+    }
+
+    $matched = null;
+    foreach ($rules as $rule) {
+        $threshold = (float) ($rule['max_wave_height_m'] ?? 0.0);
+        if ($threshold > 0.0 && $maxWave >= $threshold) {
+            $matched = $rule;
+        }
+    }
+
+    if ($matched === null) {
+        return [
+            'key' => 'normal',
+            'label' => '正常',
+            'badge_class' => 'text-bg-success',
+            'card_class' => 'level-normal',
+            'matched_rule' => null,
+            'threshold' => null,
+        ];
+    }
+
+    $threshold = (float) $matched['max_wave_height_m'];
+    if ($threshold >= 4.00) {
+        return [
+            'key' => 'danger',
+            'label' => '巨浪警戒（SS6）',
+            'badge_class' => 'text-bg-danger',
+            'card_class' => 'level-danger',
+            'matched_rule' => $matched,
+            'threshold' => $threshold,
+        ];
+    }
+    if ($threshold >= 2.50) {
+        return [
+            'key' => 'caution',
+            'label' => '大浪注意（SS5）',
+            'badge_class' => 'text-bg-warning',
+            'card_class' => 'level-caution',
+            'matched_rule' => $matched,
+            'threshold' => $threshold,
+        ];
+    }
+    return [
+        'key' => 'watch',
+        'label' => '中浪留意（SS4）',
+        'badge_class' => 'text-bg-info',
+        'card_class' => 'level-caution',
+        'matched_rule' => $matched,
+        'threshold' => $threshold,
+    ];
+}
+
+/**
+ * 取得指定門檻對應的 WMO Sea State Code 分級說明（用於後台規則列表）。
+ */
+function marine_wave_alert_level_label(float $threshold): string
+{
+    $basis = marine_wave_alert_basis();
+    foreach ($basis['levels'] as $level) {
+        if (abs($threshold - (float) $level['threshold_m']) < 0.0001) {
+            return (string) $level['label'];
+        }
+    }
+    return '自訂門檻';
+}
+
+/**
+ * 格式化啟用中浪高分級門檻摘要（前台卡片用）。
+ *
+ * @param array<int, array<string, mixed>> $rules
+ */
+function marine_format_wave_alert_thresholds(array $rules): string
+{
+    if ($rules === []) {
+        return '尚未設定門檻';
+    }
+    $basis = marine_wave_alert_basis();
+    $shortByThreshold = [];
+    foreach ($basis['levels'] as $level) {
+        $shortByThreshold[(string) $level['threshold_m']] = (string) $level['short_label'];
+    }
+    $parts = [];
+    foreach ($rules as $rule) {
+        $threshold = (float) ($rule['max_wave_height_m'] ?? 0.0);
+        $key = number_format($threshold, 2, '.', '');
+        $label = $shortByThreshold[$key] ?? (string) ($rule['rule_code'] ?? '');
+        $parts[] = $label . ' ' . number_format($threshold, 2) . ' m';
+    }
+    return implode('／', $parts);
+}

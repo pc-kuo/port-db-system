@@ -60,6 +60,7 @@ port-db-system/
 │  ├─ migration_stage8c1_enable_sources.sql  # 8C-1 只增不改遷移（新港來源啟用）
 │  ├─ migration_stage8d_data_polish.sql      # 8D 冪等資料更新（4 備援浮標站、161494 空 placeholder；零 DDL）
 │  ├─ official_port_boundaries.geojson       # 8E 官方 7 大國際商港水域界線（WGS84，FeatureCollection；受版控）
+│  ├─ cleanup_stage8f_real_data.sql          # 8F 一次性淨化腳本（清除 5 組示範資料＋WMO 浪高分級；切勿對已有真實業務資料重跑）
 │  ├─ port_db_latest.sql       # 目前 18 表最新快照（大檔，已 gitignore；舊 16 表階段 7C-3 另存 port_db_stage7c3_16tables.sql）
 │  ├─ port_db_before_*.sql     # 各階段前置備份（含 stage8b／stage8c1／stage8c2／stage8d／stage8e，已 gitignore）
 │  └─ raw/                     # 外部原始檔（已 gitignore，僅 .gitkeep 追蹤）
@@ -98,9 +99,9 @@ port-db-system/
 
 | 分類 | 資料表 | 說明 |
 |---|---|---|
-| **全自動更新資料表** | `weather_forecasts`、`vessel_movements`、`vessels`、`port_monthly_stats`、`berths`（高雄與基隆真實部）、`navigation_notices`、`artificial_reefs`、`marine_observations` | 由 5 層排程或後台一鍵同步自動下載、驗證並冪等寫入；`port_monthly_stats` 另含 8366 郵輪旅客人次與 43479 高雄港門哨（114 年固定年度）；113 年雙港門哨與 99641 船舶船籍為一次性手動回補 CLI（不在排程）；`berths` 更新 100783 高雄港 139 筆與 73218 基隆港 58 筆真實碼頭，保留 16 筆既有示範碼頭（TWKHH 10、TWKEL 6）；`navigation_notices` 為 179037 航船布告 GeoJSON（Daily 每日 04:15）、`artificial_reefs` 為 49099 人工魚礁禁漁區（Annual Step 2 每季 1 日 04:00）；`marine_observations` 為中央氣象署即時海況／潮位（併入 Hourly 每小時 :07 Step 3，O-B0076-001 測站中繼資料＋O-B0075-001 代表測站數值實測） |
+| **全自動更新資料表** | `weather_forecasts`、`vessel_movements`、`vessels`、`port_monthly_stats`、`berths`（官方碼頭）、`navigation_notices`、`artificial_reefs`、`marine_observations` | 由 5 層排程或後台一鍵同步自動下載、驗證並冪等寫入；`port_monthly_stats` 另含 8366 郵輪旅客人次與 43479 高雄港門哨（114 年固定年度）；113 年雙港門哨與 99641 船舶船籍為一次性手動回補 CLI（不在排程）；`berths` 更新 100783 高雄港 139 筆、73218 基隆港 58 筆、8133 臺中港 86 筆、67140 花蓮港 25 筆官方碼頭（階段 8F 已清除 16 筆示範碼頭）；`navigation_notices` 為 179037 航船布告 GeoJSON（Daily 每日 04:15）、`artificial_reefs` 為 49099 人工魚礁禁漁區（Annual Step 2 每季 1 日 04:00）；`marine_observations` 為中央氣象署即時海況／潮位（併入 Hourly 每小時 :07 Step 3，O-B0076-001 測站中繼資料＋O-B0075-001 代表測站數值實測） |
 | **系統自動紀錄** | `audit_logs`、`sync_logs` | 由資料庫 TRIGGER 與各同步／匯入流程自動寫入；失敗紀錄保留且不覆蓋既有資料 |
-| **內部業務／暫無公開源** | `ports`、`shipping_zones`、`berth_allocations`、`incidents`、`alert_rules`、`users` | 系統基礎資料、內部業務示範或設定；目前無對應公開自動下載源，維持人工／既有資料 |
+| **系統設定／尚無公開源** | `ports`、`shipping_zones`、`berth_allocations`、`incidents`、`alert_rules`、`users` | `ports` 系統基礎資料、`users` 測試帳號、`alert_rules` WMO Sea State Code 浪高分級設定；`shipping_zones`／`berth_allocations`／`incidents` 已於階段 8F 清除示範資料，目前無對應公開自動下載源，空資料不臆造 |
 
 ## 9 港登錄、代碼對照與資料覆蓋（階段 8 動態多港）
 
@@ -108,8 +109,8 @@ port-db-system/
 
 | 排序 | port_code | 港口名稱 | tpnet_code | 分類 | 月營運統計（has_monthly_stats） | 碼頭數 | Open-Meteo 預報 | 中央氣象署代表測站 |
 |---:|---|---|---|---|---|---:|---|---|
-| 1 | `TWKHH` | 高雄港 | `KHH` | INTERNATIONAL | 有（310 列，2001-01～2026-10） | 149（含示範） | 有 | BUOY＋TIDE |
-| 2 | `TWKEL` | 基隆港 | `KEL` | INTERNATIONAL | 有（310 列） | 64（含示範） | 有 | BUOY＋TIDE |
+| 1 | `TWKHH` | 高雄港 | `KHH` | INTERNATIONAL | 有（310 列，2001-01～2026-10） | 139 | 有 | BUOY＋TIDE |
+| 2 | `TWKEL` | 基隆港 | `KEL` | INTERNATIONAL | 有（310 列） | 58 | 有 | BUOY＋TIDE |
 | 3 | `TWTPE` | 臺北港 | `TPE` | INTERNATIONAL | 有（310 列） | 0 | 有 | BUOY＋TIDE |
 | 4 | `TWTXG` | 臺中港 | `TXG` | INTERNATIONAL | 有（310 列） | 86 | 有 | BUOY＋TIDE |
 | 5 | `TWHUN` | 花蓮港 | `HUN` | INTERNATIONAL | 有（310 列） | 25 | 有 | BUOY＋TIDE |
@@ -127,7 +128,7 @@ port-db-system/
 | 月報（`port_monthly_stats`） | 有 | 有 | 有 | 有 | 有 | 有 | 有 | **無** | **無** |
 | 郵輪旅客（8366） | 2012-01～2026-10（2001～2011 為 NULL） | 同左 | 同左 | 同左 | 同左 | 同左 | 同左 | 無 | 無 |
 | 門哨車輛 | 2024～2025 | 2024～2025 | 2025 | 2025 | 2025 為 **0** | **NULL** | 2025 | 無 | 無 |
-| 碼頭設施（`berths`） | 149 | 64 | 0 | 86 | 25 | 0 | 0 | 0 | 0 |
+| 碼頭設施（`berths`） | 139 | 58 | 0 | 86 | 25 | 0 | 0 | 0 | 0 |
 | Open-Meteo 預報 | 有 | 有 | 有 | 有 | 有 | 有 | 有 | 有 | 有 |
 | CWA 即時海況／潮位（22 站＝9 港 × BUOY＋TIDE＋4 備援 BUOY） | 有 | 有 | 有 | 有（主站 `C6F01`；備援 `46757B` 新竹資料浮標 62.19 km） | 有 | 有（主站 `46706A`；備援 `OAC005` 蜜月灣浮標 39.98 km） | 有（浮標站亦含潮位欄位，原樣保留） | 主站 `WRA005` 全缺測（清洗為 NULL）；備援 `46778A` 七股資料浮標 35.44 km；潮位站有值 | 有（主站 `46735A`；備援 `C6W10` 七美資料浮標 42.45 km） |
 | tpnet T5／T6／T7 資料源 | 既有 8157／16826／16826_in | 既有 17017／17018 | T5／T6／T7 | T5／T6／T7（另有 LOCAL） | T5／T7（T6 為空 placeholder） | T5（T6／T7 空 placeholder） | T5／T6（T7 空 placeholder） | T5／T6／T7 | T5／T6／T7 |
@@ -162,33 +163,33 @@ port-db-system/
   - 所有動態 DOM 更新一律使用 `textContent`／`createElement` 等安全 DOM 建立函式（完全不使用 `innerHTML`／`outerHTML`／`document.write`／`eval`，防 XSS）。
   - `movements.php` 處於非第 1 頁或任何篩選／搜尋狀態時，僅更新頂部狀態列並顯示「篩選檢視中，保留當前列表（僅更新狀態列）」，不覆寫使用者正在查閱的歷史結果；首頁則同步更新 KPI、最新動態表格、9 港總覽表與中央氣象署實測對照區塊。
 
-## 18 張資料表真實度對照表（階段 8C-2 示範實測快照，會隨排程持續成長）
+## 18 張資料表真實度對照表（階段 8F 淨化後實測快照，會隨排程持續成長）
 
-> 下表筆數為階段 8C-2 示範實測快照，會隨排程持續成長（18 張資料表皆為 InnoDB／`utf8mb4_unicode_ci`）；`vessel_movements`、`vessels`、`sync_logs`、`marine_observations` 等自動同步資料表會隨 5 層排程持續更新，實際筆數以現場查詢與 `scripts/verify_db.php` 為準。
+> 下表筆數為階段 8F 淨化後實測快照（18 張資料表皆為 InnoDB／`utf8mb4_unicode_ci`）；`vessel_movements`、`vessels`、`sync_logs`、`marine_observations` 等自動同步資料表會隨 5 層排程持續更新，實際筆數以現場查詢與 `scripts/verify_db.php` 為準。
 
-| 資料表 | 階段 8C-2 實測筆數 | 分類 | 真實度／說明 |
+| 資料表 | 階段 8F 實測筆數 | 分類 | 真實度／說明 |
 |---|---:|---|---|
 | `ports` | 9 | 系統基礎資料 | 動態 9 港白名單：`TWKHH`、`TWKEL`、`TWTPE`、`TWTXG`、`TWHUN`、`TWSUO`、`TWAPG`、`TWBDA`、`TWMZG`（含 `tpnet_code`、分類、`has_monthly_stats`、座標與排序） |
-| `berths` | 324 | 混合（真實＋內部示範） | **308 筆真實＋16 筆既有示範保留**：100783 高雄港 139、73218 基隆港 58、8133 臺中港 86、67140 花蓮港 25；示範 16 筆（TWKHH 10、TWKEL 6）。73218 重複代碼以類別後綴區隔；其餘 5 港（TWTPE／TWSUO／TWAPG／TWBDA／TWMZG）目前 0 筆碼頭資料 |
-| `vessels` | 271（隨同步新增） | 混合（真實＋內部示範） | **20 筆既有示範保留**（含 10 筆無 IMO）；其餘為 TWPORT 真實船舶（含 7 港 tpnet 新來源）。99641 一次性回填僅補既有船舶船籍欄位，不新增船舶；後續 TWPORT 同步新增之船舶併入真實資料 |
-| `shipping_zones` | 3 | 內部業務示範 | 示範 WGS84 範圍，待官方座標覆蓋（T7 暫未找到官方下載檔） |
-| `vessel_movements` | 508（隨排程累積） | **真實外部資料** | 100% TWPORT 真實動態：既有 5 來源（`TWPORT_8157`、`TWPORT_16826`、`TWPORT_16826_IN`、`TWPORT_17017`、`TWPORT_17018`）＋7 港 × type 5／6／7 共 21 來源（`TWPORT_{APG|HUN|MZG|PUT|SUO|TPE|TXG}_T{5|6|7}`，實際有資料 17 個）；`DEMO_SEED` 已於 4D 清除 |
+| `berths` | 308 | **官方碼頭資料** | 100783 高雄港 139、73218 基隆港 58、8133 臺中港 86、67140 花蓮港 25；16 筆示範碼頭已於 8F 清除。73218 重複代碼以類別後綴區隔；其餘 5 港（TWTPE／TWSUO／TWAPG／TWBDA／TWMZG）目前 0 筆碼頭資料 |
+| `vessels` | 269（隨同步新增） | **真實外部資料** | 20 筆示範船舶已於 8F 清除；其餘為 TWPORT 真實船舶（含 7 港 tpnet 新來源）。99641 一次性回填僅補既有船舶船籍欄位，不新增船舶；後續 TWPORT 同步新增之船舶併入真實資料 |
+| `shipping_zones` | 0 | **已清除示範資料／尚無官方圖資** | 8F 清除 3 筆示範航區；目前尚無免金鑰官方 TSS／錨泊區圖資（T7 暫未找到官方下載檔），地圖空圖層預設取消勾選並顯示友善空狀態 |
+| `vessel_movements` | 593（隨排程累積） | **真實外部資料** | 100% TWPORT 真實動態：既有 5 來源（`TWPORT_8157`、`TWPORT_16826`、`TWPORT_16826_IN`、`TWPORT_17017`、`TWPORT_17018`）＋7 港 × type 5／6／7 共 21 來源（`TWPORT_{APG|HUN|MZG|PUT|SUO|TPE|TXG}_T{5|6|7}`，實際有資料 17 個）；`DEMO_SEED` 已於 4D 清除 |
 | `weather_forecasts` | 744 | **真實外部資料** | 全數 `OPEN_METEO` 海氣象即時預報（9 港：TWKHH／TWKEL 各 120 筆，其餘 7 港各 72 筆） |
-| `alert_rules` | 2 | 系統設定／內部業務 | 作業碼頭與非作業碼頭浪高警戒門檻 |
+| `alert_rules` | 3 | 系統設定（WMO 浪高分級） | `WAVE-SEA-STATE-4`（1.25 m，Sea State 4 Moderate）、`WAVE-SEA-STATE-5`（2.50 m，Sea State 5 Rough）、`WAVE-SEA-STATE-6`（4.00 m，Sea State 6 Very rough），皆 `berth_category='ALL'`、`draft_safety_margin_m=0.50`、`length_ratio_limit=1.00` |
 | `users` | 3 | 系統紀錄／帳號 | 3 組測試帳號（ADMIN／OPERATOR／VIEWER） |
-| `berth_allocations` | 6 | 內部業務示範 | 保留支撐碼頭指泊與衝突檢查示範 |
-| `incidents` | 5 | 內部業務示範 | 保留異常通報與首頁 KPI 示範 |
+| `berth_allocations` | 0 | **已清除示範資料／尚無正式排程** | 8F 清除 6 筆示範排程；前後台顯示「目前尚無正式靠泊排程紀錄」 |
+| `incidents` | 0 | **已清除示範資料／尚無正式通報** | 8F 清除 5 筆示範通報；後台顯示「目前尚無異常通報紀錄」 |
 | `port_monthly_stats` | 2,170 | **真實外部資料** | 7 港（`has_monthly_stats=1`）各 310 列（2001-01～2026-10）；`TWBDA`、`TWMZG` 無月報（0 列，不臆造）。8365／8368／8369／8366／43488／43479／43480／43489／43490／157870；2026-09、2026-10 之 8369 貨物吞吐量尚未發布（前台顯示「尚未發布」，不視為 0）。郵輪 8366 涵蓋 2012-01～2026-10（每港 178 列），2001-01～2011-12 維持 NULL；門哨涵蓋 TWKHH／TWKEL 2024～2025、TWTPE／TWTXG／TWHUN／TWAPG 2025（TWHUN 2025 為 0、TWSUO 欄位為 NULL、2026 官方尚未發布） |
-| `audit_logs` | 15 | 系統紀錄 | 既有操作稽核紀錄 |
-| `sync_logs` | 517（隨排程累積） | 系統紀錄 | 含 4 筆 `TEST_FAILURE:*` 階段 5A 失敗防呆實測紀錄（保留且不列入健康警示）；階段 7B～7C 紀錄保留；階段 8C-1 新增 7 港 `TWPORT_{APG|HUN|MZG|PUT|SUO|TPE|TXG}_T{5|6|7}_LIVE`（臺中另有 `_LOCAL`）、`AUTO_MONTHLY:43480/43489/43490/157870/8133/67140` 等；階段 8C-2 新增 9 港 `CWA_O-B0075-001` 18 站數值實測，階段 8D 擴充為 22 站（1,396 列；含 4 備援浮標站）並以本地 raw 重跑 `AUTO_GIS:49099`（87 Polygon＋1 Point）；每次同步／匯入留存紀錄，失敗不覆蓋既有資料 |
+| `audit_logs` | 23 | 系統紀錄 | 保留既有 15 筆（含 4 筆 alert_rules UPDATE 與排程刪除等）；8F 清除 5 組資料由 TRIGGER 新增 9 筆 `berth_allocations` DELETE 與 2 筆 `alert_rules` UPDATE，未清空或刪改稽核紀錄 |
+| `sync_logs` | 757（隨排程累積） | 系統紀錄 | 含 4 筆 `TEST_FAILURE:*` 階段 5A 失敗防呆實測紀錄（保留且不列入健康警示）、id 87 `BACKFILL:GATE_113` FAILED 紀錄；階段 7B～8D 紀錄保留；階段 8C-2 新增 9 港 `CWA_O-B0075-001` 18 站數值實測，階段 8D 擴充為 22 站並以本地 raw 重跑 `AUTO_GIS:49099`（87 Polygon＋1 Point）；每次同步／匯入留存紀錄，失敗不覆蓋既有資料 |
 | `navigation_notices` | 5,053 | **真實外部資料** | 179037 航船布告 GeoJSON（交通部航港局，來源 7,662 features，依 `feature_key` 去重後 5,053 列；Point／LineString／Polygon 及 Multi*；geometry 為 null 者保留且 `near_port='OTHER'`；`web_url`／`pdf_url` 僅允許 http(s)；`near_port` 以 Haversine 35 公里內最近港口標記 9 港或 `OTHER`） |
 | `artificial_reefs` | 88 | **真實外部資料** | 49099 人工魚礁禁漁區（農業部漁業署）；半徑浬 51 筆轉 32 邊形閉合 Polygon、半徑公尺 26 筆（7 種文字變體，1～50,000 公尺防呆）轉 32 邊形閉合 Polygon、四點型 10 筆完整解析 4 組 DMS 轉 Polygon（合計 **87 Polygon**）；僅 id 43「內垵北海域人工魚礁禁漁區」為 A/B 兩點標示直線周圍 1,000 公尺緩衝、無單一中心半徑語意，維持中心 Point（**1 Point**，保留原始 `range_text`）；`near_port` 以中心點 Haversine 35 公里內最近港口標記 9 港或 `OTHER` |
 | `marine_observations` | 1,396（22 站，隨同步累積） | **真實外部資料** | 中央氣象署 OpenData 即時海況／潮位：`O-B0076-001` 為測站中繼資料（84 站，供站名／座標／屬性與代表測站篩選），`O-B0075-001` 為逐時數值觀測；階段 8D 擴充為 **9 港 22 站**（18 主站＝每港 1 浮標＋1 潮位，另加 4 個備援浮標站，見 `port_cwa_stations`）；`unique(dataset_id, station_id, obs_time)` 冪等 Upsert；缺測值（`None`／`-`／空字串／-99／-999）一律清洗為 `NULL`（不以 0 或 -99 入庫），前台缺測顯示「—／缺測」 |
 | `port_cwa_stations` | 22 | 系統登錄（真實測站中繼資料） | 9 港代表測站登錄（18 主站 `is_primary = 1`：每港 `BUOY`＋`TIDE` 各 1 站；4 備援浮標站 `is_primary = 0`：TWTXG `46757B`、TWSUO `OAC005`、TWBDA `46778A`、TWMZG `C6W10`，含站名、經緯度與港心距離）；`marine_helpers.php` 與 CWA 同步共用 |
 | `port_data_sources` | 99 | 系統登錄 | 9 港 × 11 類別外部資料來源登錄（`AVAILABLE`／`EMPTY_PLACEHOLDER`／`UNAVAILABLE`、`is_enabled`、`dataset_code`、備註）；後台「匯入與同步」頁以唯讀矩陣呈現，不做 DDL／不覆蓋業務資料 |
 
-- **T7 說明**：高雄港分道航行制及錨區配置經緯度（WGS84）目前找不到官方直接下載檔，`shipping_zones` 保留示範範圍，地圖頁明確標示「示範範圍，待官方座標覆蓋」。
-- **基隆港碼頭說明**：73218 建立基隆港官方碼頭（`西岸區#N`／`東岸區#N`）後，17017／17018 之碼頭名稱以保守正規化規則僅在唯一命中時填入 `berth_id`，不會比對 `KEL-01`～`KEL-06` 示範碼頭；未命中者維持 `berth_id = NULL`。8133 建立臺中港 86 筆碼頭、67140 建立花蓮港 25 筆碼頭。
+- **T7 說明**：高雄港分道航行制及錨區配置經緯度（WGS84）目前找不到官方直接下載檔，階段 8F 已清除 3 筆示範航區，`shipping_zones` 目前 0 筆；地圖空圖層預設取消勾選並標示「目前尚無免金鑰官方 TSS／錨泊區圖資；7 大國際商港法定界線請檢視『官方國際商港水域界線』圖層」。
+- **基隆港碼頭說明**：73218 建立基隆港官方碼頭（`西岸區#N`／`東岸區#N`）後，17017／17018 之碼頭名稱以保守正規化規則僅在唯一命中時填入 `berth_id`（舊 `KEL-01`～`KEL-06` 示範碼頭已於 8F 清除）；未命中者維持 `berth_id = NULL`。8133 建立臺中港 86 筆碼頭、67140 建立花蓮港 25 筆碼頭。
 - **43488／43479／新門哨來源說明**：43488（基隆港）與 43479（高雄港）為民國 114 年（2025）固定年度資源，分別僅對應 `stat_year = 2025`、`TWKEL`／`TWKHH`；43479 年度加總須等於官方年度合計 `9,639,316`；新年度需確認官方資源 ID 後再更新來源設定。43480（臺中）、43489（花蓮）、43490（臺北）、157870（安平）為階段 8C-1 啟用之門哨來源（2025 年起）。
 - **8366 說明**：8366 為 97 欄寬表（UTF-8 BOM），以表頭欄名動態定位，階段 8C-1 起已寫入 7 港；`cruise_passengers` 口徑為「郵輪母港人次＋郵輪掛靠港人次」（去空白／逗號轉整數後相加）；來源涵蓋 2012-01～2026-10（178 個月），只更新既有月份的 `cruise_passengers`，不覆蓋其他欄位，2001-01～2011-12 維持 NULL；`TWBDA`、`TWMZG` 無月報列、不臆造。
 - **113 年雙港門哨說明**：`scripts/backfill_gate_113.php` 一次性下載民國 113 年（2024）43488（BIG5，年度合計 `914,601`）與 43479（BIG5，年度合計 `10,510,476`），以共用動態欄名門哨解析跳過年度合計列，驗證 12 個月 In+Out 加總等於 CSV 年度 Total 後，僅寫入 TWKEL／TWKHH `2024-01～2024-12` 的 `gate_vehicles`，raw 原子存為 `database/raw/43488_keelung_gate_113.csv`、`database/raw/43479_kaohsiung_gate_113.csv`，`sync_logs` 為 `BACKFILL:GATE_113`；不放入排程。
@@ -235,7 +236,7 @@ C:\xampp\php\php.exe C:\xampp\htdocs\port-db-system\scripts\backfill_vessels_996
 - `sync_open_data.php`：9 港 Open-Meteo 海氣象同步（直接 HTTP 存取回傳 403，僅供 CLI／後台內部呼叫）；TWKHH／TWKEL 沿用近海外海取樣點，其餘港口使用 `ports` 表座標。
 - `import_real_stage4c.php`：港務動態 XML 同步，支援 `--mode=local|live` 與 `--sources=` 來源篩選：既有 `8157,16826,16826_in,17017,17018`＋7 港 tpnet `type 5／6／7` 共 21 新來源（`TWPORT_{APG|HUN|MZG|PUT|SUO|TPE|TXG}_T{5|6|7}`）；BIG5 先經 `mb_convert_encoding(..., 'UTF-8', 'BIG5,UTF-8')` 轉碼、阻擋 DOCTYPE／ENTITY、cURL 保留 SSL 憑證驗證，失敗寫入 `sync_logs` 且不刪除／不覆蓋既有資料。
 - `sync_monthly_open_data.php`：官方直連下載既有 8365／8368／8369／8366／43488／43479／100783／73218 與新港 43480／43489／43490／157870／8133／67140，支援 `--sources=`；暫存驗證（HTTP 200、非 HTML、編碼／欄位／資料列，43479 另驗證年度合計 9,639,316）後原子替換 raw 並冪等匯入；`--dry-run` 只驗證不覆蓋 raw、不寫 DB／`sync_logs`。7 港月報（8365／8368／8369／8366）；`TWBDA`、`TWMZG` 無月報來源登錄為 `UNAVAILABLE`。
-- `sync_cwa_observations.php`：中央氣象署即時海況／潮位同步（`sync_cwa_observations(PDO $pdo, bool $dryRun = false, ?array $onlySources = null): array`），CLI 支援 `--dry-run`、`--sources=O-B0076-001,O-B0075-001`（非法來源代號 exit 2 且不寫 DB）。實測 `O-B0076-001` 僅以 `fileapi` JSON 提供 84 站測站中繼資料與狀態（`StationObsTimes` 全為 null，無數值），`O-B0075-001` 以 `rest/datastore` JSON 提供 85 站逐時數值；階段 8D 改由 `port_cwa_stations` 動態挑選 **9 港 18 主站＋4 備援站（共 22 站）**代表浮標站與潮位站（註記於 `sync_logs`），僅寫入這 22 站數值至 `marine_observations`（現 1,396 列），缺測清洗為 NULL、Prepared Statement 冪等 Upsert；同一 `station_id` 不可對應不同港口，避免覆蓋其他港資料；失敗不覆蓋既有資料、遮罩授權碼並逐來源寫入 `sync_logs`（`CWA_O-B0076-001`／`CWA_O-B0075-001`）；`--dry-run` 只驗證不寫 DB／`sync_logs`。
+- `sync_cwa_observations.php`：中央氣象署即時海況／潮位同步（`sync_cwa_observations(PDO $pdo, bool $dryRun = false, ?array $onlySources = null): array`），CLI 支援 `--dry-run`、`--sources=O-B0076-001,O-B0075-001`（非法來源代號 exit 2 且不寫 DB）。實測 `O-B0076-001` 僅以 `fileapi` JSON 提供 84 站測站中繼資料與狀態（`StationObsTimes` 全為 null，無數值），`O-B0075-001` 以 `rest/datastore` JSON 提供 85 站逐時數值；階段 8D 改由 `port_cwa_stations` 動態挑選 **9 港 18 主站＋4 備援站（共 22 站）**代表浮標站與潮位站（註記於 `sync_logs`），僅寫入這 22 站數值至 `marine_observations`（現 1,462 列，隨同步累積），缺測清洗為 NULL、Prepared Statement 冪等 Upsert；同一 `station_id` 不可對應不同港口，避免覆蓋其他港資料；失敗不覆蓋既有資料、遮罩授權碼並逐來源寫入 `sync_logs`（`CWA_O-B0076-001`／`CWA_O-B0075-001`）；`--dry-run` 只驗證不寫 DB／`sync_logs`。
 - `sync_gis_open_data.php`：免金鑰真實海域與礙航圖資同步，支援 `--dry-run`、`--sources=179037,49099` 與 `--local-file=路徑`（僅搭配 `--sources=49099`，以既有本地 raw JSON 重跑、不發外部 HTTP 請求；非法來源代號 exit 2 且不寫 DB）。179037 追蹤官方 301 重導向僅允許 HTTPS（`CURLOPT_FOLLOWLOCATION`、`CURLOPT_MAXREDIRS=3`、驗證最終 effective URL 為 `https://`），下載至暫存檔驗證 HTTP 200、非 HTML／WAF、JSON 含 features 且 >0 後原子替換 `database/raw/179037_navigation_notices.geojson`，逐筆 Prepared Statement 冪等 Upsert 至 `navigation_notices`；49099 驗證 JSON 陣列 >0 後原子替換 `database/raw/49099_artificial_reefs.json`，穩健解析 DMS（全形／半形逗號、° ' " ′ ″），半徑浬（1 浬＝1852 m）與階段 8D 新增之「半徑 X 公尺」7 種文字變體（半徑防呆 1～50,000 公尺）皆以 `gis_circle_polygon()` 產生 32 邊形閉合 WGS84 Polygon，四點型完整解析 4 組 DMS 才產生 Polygon，A/B 直線緩衝（id 43）與其他無法解析者保守維持中心 Point 並記錄降級數，寫入 `artificial_reefs`（現 87 Polygon＋1 Point＝88 筆）。下載或驗證失敗時刪除暫存檔、保留既有 raw 與 DB、寫入 `sync_logs` FAILED（`AUTO_GIS:179037`／`AUTO_GIS:49099`），不中斷其他來源；`--dry-run` 只驗證不覆蓋 raw、不寫 DB／`sync_logs`。
 - `backfill_gate_113.php`：113 年（2024）雙港門哨一次性回補（43488／43479，BIG5），僅寫 `gate_vehicles`，`--dry-run` 不覆蓋 raw／不寫 DB／`sync_logs`。
 - `backfill_vessels_99641.php`：99641 船舶船籍一次性回補；預設下載官方 115 年 11 月 BIG5 CSV，或使用 `--file=`／`--url=`；只補既有 `vessels` 的 NULL／空字串欄位，絕不新增船舶列；`--dry-run` 不覆蓋 raw／不寫 DB／`sync_logs`。
@@ -249,7 +250,7 @@ C:\xampp\php\php.exe C:\xampp\htdocs\port-db-system\scripts\backfill_vessels_996
 | **Fast**（每 15 分鐘） | 8157 高雄港進港預報、16826 高雄港近 24h 實際出港、16826_in 高雄港近 24h 實際進港／移泊（type=6）；7 港 tpnet T5／T6／T7 來源（依 `run_sync_fast.bat` 既有呼叫範圍） | 每 10 分 | 16826_in 含進港與移泊；TWPORT 各來源皆有 `SUCCESS` 紀錄；官方頁面無最後更新時間欄位，直連無 Last-Modified／ETag／Age | 每 15 分鐘，於 :00／:15／:30／:45 執行 | 距最後 SUCCESS 超過 **45 分鐘** → 黃「待更新」；否則綠「正常」 | `scripts\run_sync_fast.bat`／`logs\sync_fast.log`／`logs\sync_fast.lock` |
 | **Hourly**（每 1 小時） | 17017 基隆港近 24h 實際出港、17018 基隆港進港預報（type=6）、9 港 Open-Meteo 海氣象、9 港 18 主站＋4 備援站中央氣象署即時海況／潮位（O-B0076-001 測站中繼資料、O-B0075-001 數值實測，批次檔 Step 3） | 17017／17018 不定期更新；Open-Meteo 逐小時預報；CWA 逐小時觀測 | 17018 為進港預報次序（進港／移泊）；Open-Meteo 9 港共 744 筆（TWKHH／TWKEL 各 120、其餘各 72）；CWA `O-B0075-001` 22 站共 1,396 列（隨同步累積） | 每小時固定於 **:07** 執行（避開 Fast 的 :00／:15／:30／:45）；同一次批次依序執行 Open-Meteo、17017／17018、CWA 三步驟，單一來源失敗不遮蓋其他步驟結果 | 距最後 SUCCESS 超過 **3 小時** → 黃「待更新」；否則綠「正常」 | `scripts\run_sync_scheduled.bat`／`logs\sync_scheduled.log`／`logs\sync_scheduled.lock` |
 | **Monthly**（每月 1、15 日 03:30） | 8365 進出港船舶艘次／噸位、8368 貨櫃裝卸量 TEU、8369 貨物吞吐量、8366 郵輪旅客人次（7 港月報） | 每 1 月 | 8366 涵蓋 7 港 × 178 個月（2012-01～2026-10，2001～2011 維持 NULL）、僅更新既有 `cruise_passengers` 不覆蓋其他欄位；`port_monthly_stats` 共 2,170 列（7 港 × 310）；`TWBDA`／`TWMZG` 無月報不臆造 | 每月 **1 日與 15 日 03:30**（半個月檢查一次） | 距最後 SUCCESS 超過 **20 天** → 「建議更新」；否則綠「正常」 | `scripts\run_sync_monthly.bat`／`logs\sync_monthly.log`／`logs\sync_monthly.lock` |
-| **Annual**（每季 1 日 04:00） | Step 1：既有 43488 基隆港門哨、43479 高雄港門哨、100783 高雄港碼頭設施、73218 基隆港碼頭設施＋新港 43480 臺中門哨、43489 花蓮門哨、43490 臺北門哨、157870 安平門哨、8133 臺中碼頭、67140 花蓮碼頭；Step 2：49099 人工魚礁禁漁區 | 每 1 年（部分不定期） | 43488／43479 為 114 年固定年度資源（43479 年度合計 9,639,316 校驗通過）；`berths` 共 324 筆（含 16 筆示範：TWKHH 149、TWKEL 64、TWTXG 86、TWHUN 25）；49099 為 88 筆人工魚礁禁漁區（87 Polygon＋1 Point：半徑浬 51＋半徑公尺 26＋四點 10；id 43 A/B 直線緩衝維持 Point） | 每年 **1、4、7、10 月 1 日 04:00**（每季檢查一次） | 距最後 SUCCESS 超過 **110 天** → 「建議更新」；否則綠「正常」 | `scripts\run_sync_annual.bat`／`logs\sync_annual.log`／`logs\sync_annual.lock` |
+| **Annual**（每季 1 日 04:00） | Step 1：既有 43488 基隆港門哨、43479 高雄港門哨、100783 高雄港碼頭設施、73218 基隆港碼頭設施＋新港 43480 臺中門哨、43489 花蓮門哨、43490 臺北門哨、157870 安平門哨、8133 臺中碼頭、67140 花蓮碼頭；Step 2：49099 人工魚礁禁漁區 | 每 1 年（部分不定期） | 43488／43479 為 114 年固定年度資源（43479 年度合計 9,639,316 校驗通過）；`berths` 共 308 筆官方碼頭（TWKHH 139、TWKEL 58、TWTXG 86、TWHUN 25；8F 已清除 16 筆示範）；49099 為 88 筆人工魚礁禁漁區（87 Polygon＋1 Point：半徑浬 51＋半徑公尺 26＋四點 10；id 43 A/B 直線緩衝維持 Point） | 每年 **1、4、7、10 月 1 日 04:00**（每季檢查一次） | 距最後 SUCCESS 超過 **110 天** → 「建議更新」；否則綠「正常」 | `scripts\run_sync_annual.bat`／`logs\sync_annual.log`／`logs\sync_annual.lock` |
 | **Daily**（每日 04:15） | 179037 航船布告 GeoJSON（交通部航港局） | 不定期更新 | 來源 7,662 features、依 `feature_key` 去重後 5,053 列（9 港＋`OTHER`）；官方 301 重導向僅允許 HTTPS；約 9.6 MB、逾時 90 秒 | 每日 **04:15**（錯開 Monthly 03:30 與 Annual 04:00） | 距最後 SUCCESS 超過 **36 小時** → 黃「待更新」；否則綠「正常」 | `scripts\run_sync_daily.bat`（179037）／`logs\sync_daily.log`／`logs\sync_daily.lock` |
 
 - 五支批次檔皆以完整路徑 `C:\xampp\php\php.exe` 執行、切換工作目錄至專案根目錄、各自使用獨立 `logs\*.lock` 防重入與獨立日誌，結束時刪除 lock 並記錄 exit code；Annual 任一步驟非 0 會記錄並正確回傳 exit code。
@@ -260,10 +261,24 @@ C:\xampp\php\php.exe C:\xampp\htdocs\port-db-system\scripts\backfill_vessels_996
 - **43488／43479 固定年度資源提醒**：114 年（2025）資源僅涵蓋 2025 年；新年度需先確認官方資源 ID，再更新來源設定。
 - **一次性手動回補（不在排程）**：113 年（2024）雙港門哨（`scripts/backfill_gate_113.php`）與 99641 船舶船籍（`scripts/backfill_vessels_99641.php`）僅供人工執行，均未納入 5 個 Windows 工作排程；`--dry-run` 只驗證、不覆蓋 raw、不寫 DB／`sync_logs`。
 - **21 張健康卡片**：原 18 張保留（Fast 3 張：8157、16826、16826_in；Hourly 5 張：17017、17018、Open-Meteo、CWA 海象浮標 O-B0076-001、CWA 潮位站 O-B0075-001；Monthly 4 張：8365、8368、8369、8366；Annual 5 張：43488、43479、100783、73218、49099；Daily 1 張：179037）＋階段 8C-2 新增 3 張 7 港 tpnet 彙總群組卡（T5 進港預報／T6 進港實際／T7 出港實際，各彙整 7 港來源與臺中 LOCAL）。43479 卡片註記「114 年／2025 固定年度資源」；179037 逾 36 小時顯示「待更新」、49099 逾 110 天顯示「建議更新」；CWA 兩張卡片逾 3 小時未成功顯示「待更新」。
-- **真實海域圖資與海氣象實測說明**：`navigation_notices`（179037）與 `artificial_reefs`（49099）為官方 OpenData 同步之真實圖資，前台 `public/map.php` 透過唯讀端點 `public/api_gis.php`（階段 8C-2 已支援 ALL＋9 港白名單）動態載入（不將全部筆數內嵌 HTML）；`shipping_zones` 3 筆仍為示範範圍，圖例標示「示範航區範圍（3 筆，待官方 TSS／錨區圖資）」。階段 8E 新增「官方國際商港水域界線（7 港，航港局 WGS84）」可開關圖層，Popup 以安全 DOM（`createElement`／`textContent`）顯示頂點順序、界線說明與 DMS 座標來源；圖例明確區分官方 7 港界線與示範 3 筆航區、註明非法定 TSS／錨泊區，切換至布袋（TWBDA）或澎湖（TWMZG）時顯示國內商港未列入公告之友善無界線提示。中央氣象署即時海況／潮位已併入 Hourly 串接（9 港 18 主站＋4 備援站共 22 站，O-B0076-001／O-B0075-001），前台首頁與統計頁提供「中央氣象署即時海況／潮位實測」對照區塊（與同時段 Open-Meteo 預報差異，缺測顯示「—／缺測」）；主站優先，僅當主站無有效浮標值或最新時段浪高／海溫缺測且有備援站有效觀測時，才改顯示備援並明確標示「備援測站：XXX（距港心 XX km）」與改用原因，不冒充主站；`public/api_live.php` 唯讀即時端點提供 9 港 `ports_summary`，並於首頁與船舶動態頁啟用每 60 秒免 F5 自動刷新（分頁隱藏暫停、in-flight guard、XSS 安全 DOM 更新）。
+- **真實海域圖資與海氣象實測說明**：`navigation_notices`（179037）與 `artificial_reefs`（49099）為官方 OpenData 同步之真實圖資，前台 `public/map.php` 透過唯讀端點 `public/api_gis.php`（階段 8C-2 已支援 ALL＋9 港白名單）動態載入（不將全部筆數內嵌 HTML）；`shipping_zones` 已於階段 8F 清除示範資料（0 筆），空圖層預設取消勾選並顯示「目前尚無免金鑰官方 TSS／錨泊區圖資；7 大國際商港法定界線請檢視『官方國際商港水域界線』圖層」。階段 8E 新增「官方國際商港水域界線（7 港，航港局 WGS84）」可開關圖層，Popup 以安全 DOM（`createElement`／`textContent`）顯示頂點順序、界線說明與 DMS 座標來源；圖例註明非法定 TSS／錨泊區，切換至布袋（TWBDA）或澎湖（TWMZG）時顯示國內商港未列入公告之友善無界線提示。航船布告若遇疑似官方座標異常（如 `navigation_notices` id 499 `center_lng=-120.6208333`，資料庫原值保留），僅於 `public/map.php` 前端繪製時過濾異常範圍並註明「略過 1 筆疑似官方座標異常紀錄」。中央氣象署即時海況／潮位已併入 Hourly 串接（9 港 18 主站＋4 備援站共 22 站，O-B0076-001／O-B0075-001），前台首頁與統計頁提供「中央氣象署即時海況／潮位實測」對照區塊（與同時段 Open-Meteo 預報差異，缺測顯示「—／缺測」）；主站優先，僅當主站無有效浮標值或最新時段浪高／海溫缺測且有備援站有效觀測時，才改顯示備援並明確標示「備援測站：XXX（距港心 XX km）」與改用原因，不冒充主站；`public/api_live.php` 唯讀即時端點提供 9 港 `ports_summary`，並於首頁與船舶動態頁啟用每 60 秒免 F5 自動刷新（分頁隱藏暫停、in-flight guard、XSS 安全 DOM 更新）。
 - **階段 8C-2 總結**：**18 張資料表**（全部 InnoDB／`utf8mb4_unicode_ci`）、**3 個 VIEW**、**4 個 TRIGGER**、**9 港動態白名單**（`includes/port_registry.php`）、**21 張健康卡片**（排除 `TEST_FAILURE:*`）、**9 港 × 外部資料來源登錄矩陣**、**5 層 Windows 工作排程**（Fast／Hourly／Monthly／Annual／Daily；未改同步邏輯與 `.bat`）全部運作正常；前台首頁、船舶動態、統計、地圖頁面與後台管理總覽／匯入與同步均可正常瀏覽，`scripts/verify_db.php` 全數通過（18/18 表、3/3 VIEW、4/4 TRIGGER）。
-- **階段 8D 精簡收尾強化**：零 DDL、不重跑 `database/schema.sql`，以冪等 `database/migration_stage8d_data_polish.sql` 新增 4 個 CWA 備援浮標站（22 站）並將 TWKEL `FERRY_HISTORY` 之 161494 登錄為 `EMPTY_PLACEHOLDER`；`sync_cwa_observations.php` 同步 22 站；前台首頁／統計頁與 `api_live.php`／`live-refresh.js` 支援主站優先與備援站誠實標示；`sync_gis_open_data.php` 將 49099「半徑 X 公尺」26 筆展開為 32 邊形（87 Polygon＋1 Point id 43），並支援 `--local-file=` 本地重跑模式；既有 16 筆示範碼頭、3 筆示範航區、4 筆 `TEST_FAILURE:*` 與 id 87 FAILED 紀錄均保留。
+- **階段 8D 精簡收尾強化**：零 DDL、不重跑 `database/schema.sql`，以冪等 `database/migration_stage8d_data_polish.sql` 新增 4 個 CWA 備援浮標站（22 站）並將 TWKEL `FERRY_HISTORY` 之 161494 登錄為 `EMPTY_PLACEHOLDER`；`sync_cwa_observations.php` 同步 22 站；前台首頁／統計頁與 `api_live.php`／`live-refresh.js` 支援主站優先與備援站誠實標示；`sync_gis_open_data.php` 將 49099「半徑 X 公尺」26 筆展開為 32 邊形（87 Polygon＋1 Point id 43），並支援 `--local-file=` 本地重跑模式；當時保留之 16 筆示範碼頭與 3 筆示範航區已於階段 8F 清除；4 筆 `TEST_FAILURE:*` 與 id 87 FAILED 紀錄仍保留。
 - **階段 8E 官方港界與備援文案修正**：零 DDL（維持 18 表、3 VIEW、4 TRIGGER）、未重跑 `schema.sql`／`seed_demo.php`、未改同步排程 `.bat`；依交通部航港局〈我國國際商港區域（水域經緯度座標及港區界線）〉PDF 公告建立 `database/official_port_boundaries.geojson`（7 大國際商港、WGS84、保留 DMS 原文與頂點順序；基隆港兩段分離海側界線採 `MultiLineString`，其餘 6 港為開放 `LineString`，不臆造跨陸連線）；`public/api_gis.php` 新增 `?layer=boundaries`（沿用 `includes/port_registry.php` 驗證 9 港白名單；非法 layer／port 回 400；TWBDA／TWMZG 回 200 空 features 並附 `meta.note`）；`public/map.php` 新增可開關官方 7 港界線圖層、Popup、圖例區分示範航區與國內商港無界線提示；並修正備援測站改用原因重複「主站」字樣（例：`46778A；主站 WRA005 全數缺測`、`46757B；主站 C6F01 最新時段浪高與海溫缺測`），同步套用於 `includes/marine_helpers.php`、`public/index.php`、`public/analytics.php` 與 `assets/js/live-refresh.js`。
+### 階段 8F 純真實資料淨化與 WMO 浪高分級
+
+- **資料淨化**：以一次性腳本 `database/cleanup_stage8f_real_data.sql`（開頭註明僅供由示範狀態切換至純真實資料狀態、切勿對已有真實排程／異常／正式航區之資料庫重跑）於單一交易依序清除 `berth_allocations` 6 筆、`incidents` 5 筆、`vessels` 20 筆（seed id 2..21）、`berths` 16 筆（seed id 2..17）、`shipping_zones` 3 筆，每步檢查 `ROW_COUNT()` 與預期不符即 `ROLLBACK`。零 DDL（維持 18 表、3 VIEW、4 TRIGGER），未重跑 `database/schema.sql` 或 `scripts/seed_demo.php`。
+- **保留項目**：3 組測試帳號 `users`、全部 `sync_logs`（含 4 筆 `TEST_FAILURE:*` 與 id 87 `BACKFILL:GATE_113`）、`audit_logs`（含 8F 新增 DELETE／UPDATE 紀錄）、9 港 `ports`、308 筆官方 `berths`、269+ 筆官方 `vessels`、`vessel_movements`、`port_monthly_stats`、`weather_forecasts`、`marine_observations`、`navigation_notices`（含 id 499 原值不修改）、`artificial_reefs`、`port_cwa_stations`、`port_data_sources` 與 `official_port_boundaries.geojson`。
+- **浪高分級依據**：優先核實中央氣象署官方浪級頁 1 次合法 HTTPS GET（`https://www.cwa.gov.tw/V8/C/C/MMC_STAT/sta_wave.html`，HTTP 200；僅科普描述，無明確機器可驗門檻），故採 **WMO Sea State Code（WMO-No. 306／Douglas Sea Scale）**：
+
+| 系統規則代碼 | WMO 海象分級 | 參考浪高門檻 | 適用碼頭類別 |
+|---|---|---:|---|
+| `WAVE-SEA-STATE-4` | Sea State 4 Moderate（中浪）起點 | 1.25 m | ALL |
+| `WAVE-SEA-STATE-5` | Sea State 5 Rough（大浪）起點 | 2.50 m | ALL |
+| `WAVE-SEA-STATE-6` | Sea State 6 Very rough（巨浪）起點 | 4.00 m | ALL |
+
+- **免責聲明**：「依據：WMO Sea State Code（WMO-No. 306／Douglas Sea Scale）；屬海象浪高分級參考門檻，非單一商港法定封港或領港停航標準，實務仍須綜合船型、風級與各港公告。」`alert_rules` 表無說明文字欄位且本階段禁止 DDL，完整依據與免責由 `includes/marine_helpers.php` 常數、`admin/rules.php` 後台 UI 與本文件呈現。
+- **前後台空狀態**：排程／使用率圖表顯示「目前尚無正式靠泊排程紀錄」；異常通報顯示「目前尚無異常通報紀錄」；地圖 TSS／錨泊區空圖層預設取消勾選且不顯示假筆數。
 - **中央氣象署 API 實測備註（2026-12-25）**：`O-B0076-001` 以 `https://opendata.cwa.gov.tw/fileapi/v1/opendataapi/O-B0076-001?downloadType=WEB&format=JSON`＋`Authorization` 標頭取得（追蹤官方 302 重導向至 S3，僅允許 HTTPS），內容為 84 站測站中繼資料（站名、經緯度、StationAttribute），`StationObsTimes` 全為 null、無數值；`O-B0075-001` 以 `https://opendata.cwa.gov.tw/api/v1/rest/datastore/O-B0075-001?format=JSON`＋`Authorization` 標頭取得，含 85 站逐時數值（每站 49 筆），`StationObsTime` 陣列非時間排序，程式解析後依時間排序並冪等寫入。缺測格式實測包含字串 `"None"`、`"-"`、欄位不存在及數值 -99／-999，一律清洗為 NULL；例如 `OAC004` 最新時段 2026-12-25 20:00 全數缺測、19:00 仍有浪高 3.0 m，前台會標示「最新時段全數缺測，改顯示最近有效觀測」。
 
 ### 實測技術備註
@@ -374,7 +389,7 @@ Unregister-ScheduledTask -TaskName "PortDbSystem_Sync_Daily" -Confirm:$false
 cmd /c "C:\xampp\mysql\bin\mysqldump.exe -u root --default-character-set=utf8mb4 --single-transaction --triggers --routines port_db > C:\xampp\htdocs\port-db-system\database\port_db_latest.sql"
 ```
 
-- `database/port_db_latest.sql` 為目前 18 表最新快照（以 `mysqldump --default-character-set=utf8mb4 --single-transaction --triggers --routines` 產生）；階段 7C-3 的 16 表舊快照已保留為 `database/port_db_stage7c3_16tables.sql`。階段 8B／8C-1／8C-2／8D 另有前置備份 `port_db_before_stage8b.sql`、`port_db_before_stage8c1.sql`、`port_db_before_stage8c2.sql`、`port_db_before_stage8d.sql`。`database/port_db_*.sql` 均屬大型本機備份／快照，已由 `.gitignore` 排除，不可加入版本控制。
+- `database/port_db_latest.sql` 為目前 18 表最新快照（以 `mysqldump --default-character-set=utf8mb4 --single-transaction --triggers --routines` 產生）；階段 7C-3 的 16 表舊快照已保留為 `database/port_db_stage7c3_16tables.sql`。階段 8B／8C-1／8C-2／8D／8E／8F 另有前置備份 `port_db_before_stage8b.sql`、`port_db_before_stage8c1.sql`、`port_db_before_stage8c2.sql`、`port_db_before_stage8d.sql`、`port_db_before_stage8f.sql`。`database/port_db_*.sql` 均屬大型本機備份／快照，已由 `.gitignore` 排除，不可加入版本控制。
 - 各階段前置備份（`port_db_before_stage4b2.sql`、`port_db_before_stage4c.sql`、`port_db_before_stage4d.sql`、`port_db_before_stage5.sql`、`port_db_before_stage6.sql`、`port_db_before_stage7b.sql`、`port_db_before_stage7b2.sql`、`port_db_before_stage7c1.sql`、`port_db_before_stage7c2.sql`、`port_db_before_stage8b.sql`、`port_db_before_stage8c1.sql`、`port_db_before_stage8c2.sql`、`port_db_before_realdata.sql`、`port_db_final_realdata.sql` 等）皆保留於 `database/`，不進版控、不刪除。
 
 ### 還原最終快照（請先確認目標資料庫可覆蓋並停止排程）
@@ -401,6 +416,7 @@ cmd /c "C:\xampp\mysql\bin\mysql.exe -u root --default-character-set=utf8mb4 por
 2. **切勿在真實資料庫上執行 `scripts/seed_demo.php`**：會重寫／覆蓋示範資料與帳號設定，造成真實資料混入或遺失；僅供全新示範環境初始化。
 3. 備份檔與最終快照 `database/port_db_*.sql` 已由 `.gitignore` 排除，不可提交版控；`config/config.local.php`、`logs/`、`database/raw/`、`*.lock`、`*.tmp_*` 同樣不進版控。
 4. 還原前請先停止相關同步／排程（5 個 `PortDbSystem_Sync_*` 工作），並保留還原前最新備份。
+5. **切勿對已有真實資料的資料庫重跑 `database/cleanup_stage8f_real_data.sql`**：該檔為一次性淨化腳本（含 5 組示範資料刪除與 `ROW_COUNT()` 嚴格檢查），僅供由示範狀態切換至純真實資料狀態時執行一次；若實際影響筆數不符會 `ROLLBACK` 中止。
 
 ## 驗證指令
 

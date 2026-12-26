@@ -472,24 +472,7 @@ try {
         ];
     }
 
-    $ruleThresholds = [
-        'OPERATIONAL' => null,
-        'NON_OPERATIONAL' => null,
-    ];
-    $ruleStmt = $pdo->prepare(
-        'SELECT berth_category, max_wave_height_m FROM alert_rules WHERE is_active = 1'
-    );
-    $ruleStmt->execute();
-    foreach ($ruleStmt->fetchAll() as $rule) {
-        $category = (string) $rule['berth_category'];
-        if ($category !== 'OPERATIONAL' && $category !== 'NON_OPERATIONAL') {
-            continue;
-        }
-        $threshold = (float) $rule['max_wave_height_m'];
-        if ($ruleThresholds[$category] === null || $threshold < $ruleThresholds[$category]) {
-            $ruleThresholds[$category] = $threshold;
-        }
-    }
+    $waveAlertRules = marine_load_wave_alert_rules($pdo);
     $latestWeatherStmt = $pdo->prepare(
         'SELECT forecast_time, wave_height_m
            FROM weather_forecasts
@@ -515,27 +498,10 @@ try {
         $max48WeatherStmt->execute([':port_id' => $portId]);
         $max48WaveRaw = $max48WeatherStmt->fetchColumn();
         $max48Wave = is_numeric($max48WaveRaw) ? (float) $max48WaveRaw : null;
-        if ($max48Wave === null) {
-            $weatherStatusKey = 'nodata';
-            $weatherStatusLabel = '無資料';
-            $weatherBadgeClass = 'text-bg-secondary';
-        } elseif ($ruleThresholds['OPERATIONAL'] !== null && $max48Wave >= $ruleThresholds['OPERATIONAL']) {
-            $weatherStatusKey = 'danger';
-            $weatherStatusLabel = '警戒超標';
-            $weatherBadgeClass = 'text-bg-danger';
-        } elseif ($ruleThresholds['NON_OPERATIONAL'] !== null && $max48Wave >= $ruleThresholds['NON_OPERATIONAL']) {
-            $weatherStatusKey = 'caution';
-            $weatherStatusLabel = '注意非作業碼頭';
-            $weatherBadgeClass = 'text-bg-warning';
-        } elseif ($ruleThresholds['OPERATIONAL'] !== null || $ruleThresholds['NON_OPERATIONAL'] !== null) {
-            $weatherStatusKey = 'normal';
-            $weatherStatusLabel = '正常';
-            $weatherBadgeClass = 'text-bg-success';
-        } else {
-            $weatherStatusKey = 'norule';
-            $weatherStatusLabel = '尚未設定門檻';
-            $weatherBadgeClass = 'text-bg-secondary';
-        }
+        $weatherStatus = marine_wave_alert_status($max48Wave, $waveAlertRules);
+        $weatherStatusKey = $weatherStatus['key'];
+        $weatherStatusLabel = $weatherStatus['label'];
+        $weatherBadgeClass = $weatherStatus['badge_class'];
         $marineSummary = ['BUOY' => null, 'TIDE' => null];
         $entry = $marineByCode[$code] ?? null;
         if ($entry !== null) {

@@ -138,7 +138,7 @@ $moduleCards = [
     ],
     [
         'title' => '預警規則設定',
-        'desc' => '調整浪高、吃水餘裕與船長比例門檻；僅管理員可操作。',
+        'desc' => '調整 WMO Sea State Code 浪高分級門檻、吃水餘裕與船長比例；僅管理員可操作。',
         'href' => 'admin/rules.php',
         'icon' => 'bi-sliders',
         'accent' => 'accent-gold',
@@ -327,7 +327,7 @@ require __DIR__ . '/../includes/header.php';
       <div class="card-body p-0">
         <?php if ($pendingList === []): ?>
           <div class="port-empty-state">
-            <i class="bi bi-check2-circle"></i>目前沒有待審核的指泊或維修排程
+            <i class="bi bi-check2-circle"></i>目前尚無正式靠泊排程紀錄
           </div>
         <?php else: ?>
           <div class="table-responsive">

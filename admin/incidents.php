@@ -509,7 +509,7 @@ require __DIR__ . '/../includes/header.php';
           <div class="alert alert-danger m-3 mb-0" role="alert"><?= h($listError) ?></div>
         <?php elseif ($incidents === []): ?>
           <div class="port-empty-state">
-            <i class="bi bi-inbox"></i>查無符合條件的異常通報單
+            <i class="bi bi-inbox"></i>目前尚無異常通報紀錄
           </div>
         <?php else: ?>
           <div class="table-responsive">

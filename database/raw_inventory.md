@@ -1,13 +1,14 @@
 # 原始資料盤點追蹤表（階段 4：真實公開資料介接）
 
 - 建立日期：2026-12-24（Asia/Taipei）
-- 最後更新：2026-12-25（Asia/Taipei，階段 4D 清除動態表 `DEMO_SEED`、修正未發布月報顯示、補齊排程包裝檔與最終文件）
+- 最後更新：2026-12-26（Asia/Taipei，階段 8F 清除 5 組示範業務／航區資料、`alert_rules` 升級為 WMO Sea State Code 浪高分級；`database/raw/` 現有 43 個原始檔）
 - 原始檔目錄：`database/raw/`（僅保留 `.gitkeep` 進版控，其餘原始檔由 `.gitignore` 排除）
 - 檢驗工具：`scripts/inspect_raw.php`（CLI 專用；HTTP 直接存取回傳 403；唯讀掃描，不覆寫原始檔）
 - 匯入工具：
   - 階段 4B：`scripts/import_real_stage4b.php`（CLI 專用；HTTP 直接存取回傳 403；支援 `--dry-run`；寫入 `port_monthly_stats`、`berths`、`sync_logs`）
   - 階段 4C：`scripts/import_real_stage4c.php`（CLI 專用；HTTP 直接存取回傳 403；支援 `--dry-run`、`--mode=local|live`；呼叫 `scripts/sync_open_data.php` 共用 `sync_twport_xml()` 寫入 `vessels`、`vessel_movements`、`sync_logs`；後台 `admin/import_sync.php` 另提供一鍵同步按鈕）
-- 目前狀態：已取得並檢驗 10 個真實原始檔；階段 4B-2 已匯入 `port_monthly_stats`（T1/T2/T3/O2，620 列、0 列 `DEMO_SEED`）與 `berths`（T6，新增 139 列、總計 155 列）；階段 4C 已匯入 T4/T5 XML（8157／16826／17017）並完成 local 冪等匯入與 live 官方 API 同步；階段 4D 已確認無子表外鍵參照 `vessel_movements` 後刪除 40 列 `DEMO_SEED`，使 `vessel_movements` 達成 100% 真實 TWPORT 資料（111 列），`vessels` 112 列、`berths` 155 列等其餘資料表維持不變。T7 暫未找到官方直接下載連結；O1（42759）與 O3（43490）本階段暫緩匯入。
+- 階段 4D 歷史狀態（早期 10 檔紀錄）：已取得並檢驗 10 個真實原始檔；階段 4B-2 已匯入 `port_monthly_stats`（T1/T2/T3/O2，620 列、0 列 `DEMO_SEED`）與 `berths`（T6，新增 139 列、總計 155 列）；階段 4C 已匯入 T4/T5 XML（8157／16826／17017）並完成 local 冪等匯入與 live 官方 API 同步；階段 4D 已確認無子表外鍵參照 `vessel_movements` 後刪除 40 列 `DEMO_SEED`，使 `vessel_movements` 達成 100% 真實 TWPORT 資料（111 列），`vessels` 112 列、`berths` 155 列等其餘資料表維持不變。T7 暫未找到官方直接下載連結；O1（42759）與 O3（43490）本階段暫緩匯入。
+- **階段 8F 現況（2026-12-26）**：`database/raw/` 目前共 **43 檔**（不含 `.gitkeep`）：早期階段 4 的 10 檔（8365／8368／8369／42759／8157／16826／17017／43488／43490／100783）屬歷史紀錄，後續階段 8 已補入 43479／43480／43489／157870／8133／67140／8366／49099／179037／99641 與 7 港 tpnet type 5／6／7 XML 等共 33 檔。資料庫已清除 5 組示範資料（`berth_allocations` 6、`incidents` 5、示範 `vessels` 20、示範 `berths` 16、`shipping_zones` 3），`berths` 308 筆全為官方碼頭、`vessels` 269+ 筆全為 TWPORT 真實船舶、`shipping_zones` 0 筆（尚無官方 TSS／錨泊區圖資）；`alert_rules` 3 條改採 WMO Sea State Code（1.25／2.50／4.00 m，`berth_category='ALL'`）。T7 仍暫未找到官方直接下載檔。
 
 ## 狀態定義
 
@@ -19,7 +20,7 @@
 | 暫未找到 | 已搜尋政府公開頁面，但目前找不到對應的官方原始檔下載連結 |
 | 已匯入 | 已完成轉檔並冪等寫入對應資料表，且已核對筆數與抽樣內容 |
 
-## 階段 4D 最終資料狀態矩陣（13 張資料表）
+## 階段 4D 最終資料狀態矩陣（13 張資料表；歷史紀錄，現況見上方階段 8F）
 
 | 資料表 | 4D 完成時筆數 | 真實 vs 內部示範狀態 | 說明 |
 |---|---:|---|---|

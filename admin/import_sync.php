@@ -47,7 +47,7 @@ if ($method === 'GET') {
     } elseif ($template === 'berths') {
         $headers = ['port_code', 'berth_code', 'berth_name', 'category', 'length_m', 'width_m', 'depth_m', 'operator_unit', 'status'];
         $rows = [
-            ['TWKHH', 'KHH-DEMO', '示範碼頭', 'OPERATIONAL', '300.00', '50.00', '14.00', '臺灣港務股份有限公司高雄分公司', 'ACTIVE'],
+            ['TWKHH', 'EXAMPLE-01', '範例碼頭（格式示意）', 'OPERATIONAL', '300.00', '50.00', '14.00', '臺灣港務股份有限公司高雄分公司', 'ACTIVE'],
         ];
         safe_csv_download('template_berths.csv', $headers, $rows);
     }
@@ -560,7 +560,7 @@ $healthDefinitions = [
         'ok_detail' => '110 天內成功',
         'source_names' => ['AUTO_MONTHLY:73218', 'REAL_IMPORT:73218'],
         'description' => '基隆港碼頭設施與尺寸資料（58 列）',
-        'note' => '同碼重複列以類別後綴區隔；保留既有 KEL-01～KEL-06 示範碼頭',
+        'note' => '同碼重複列以類別後綴區隔；僅寫入官方碼頭資料',
     ],
     [
         'key' => 'gis_179037',
@@ -1286,7 +1286,7 @@ require __DIR__ . '/../includes/header.php';
           </button>
         </form>
         <div class="port-data-note mt-2">
-          <i class="bi bi-info-circle me-1"></i>8366 郵輪旅客人次口徑為「郵輪母港人次＋郵輪掛靠港人次」（7 港具月報，2001～2011 維持 NULL）；布袋港（TWBDA）與澎湖港（TWMZG）無月報資料（port_data_sources 登錄為 UNAVAILABLE，不臆造）；43488／43479 為民國 114 年（2025）固定年度資源，新年度需確認官方資源 ID；73218 為基隆港碼頭設施（58 列，重複碼以類別後綴區隔，保留 KEL-01～KEL-06 示範碼頭）。113 年雙港門哨（<code>scripts/backfill_gate_113.php</code>）與 99641 船舶船籍（<code>scripts/backfill_vessels_99641.php</code>）為一次性手動回補 CLI，不在排程中執行。
+          <i class="bi bi-info-circle me-1"></i>8366 郵輪旅客人次口徑為「郵輪母港人次＋郵輪掛靠港人次」（7 港具月報，2001～2011 維持 NULL）；布袋港（TWBDA）與澎湖港（TWMZG）無月報資料（port_data_sources 登錄為 UNAVAILABLE，不臆造）；43488／43479 為民國 114 年（2025）固定年度資源，新年度需確認官方資源 ID；73218 為基隆港碼頭設施（58 列，重複碼以類別後綴區隔，僅寫入官方碼頭資料）。113 年雙港門哨（<code>scripts/backfill_gate_113.php</code>）與 99641 船舶船籍（<code>scripts/backfill_vessels_99641.php</code>）為一次性手動回補 CLI，不在排程中執行。
         </div>
       </div>
     </div>

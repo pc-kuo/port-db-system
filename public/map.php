@@ -105,7 +105,7 @@ try {
 
     }
 
-    // 航行區域 GeoJSON（既有 3 筆示範多邊形，保留不動）
+    // 航行區域 GeoJSON（階段 8F 已清除示範航區；若無官方圖資則為空陣列，前端預設不勾選）
     $stmt = $pdo->prepare(
         'SELECT id, port_id, zone_code, zone_name, zone_type, geojson, description
            FROM shipping_zones
@@ -226,11 +226,18 @@ require __DIR__ . '/../includes/header.php';
   <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-start gap-3">
     <div>
       <h1>航道錨區地圖</h1>
-      <p>以 Leaflet 1.9.4 與 OpenStreetMap 圖磚展示 WGS84 航行區域多邊形、官方 7 大國際商港水域界線、港口位置、最新海象預報、進行中異常通報，以及 179037 航船布告與 49099 人工魚礁禁漁區真實圖資。</p>
+      <p>以 Leaflet 1.9.4 與 OpenStreetMap 圖磚展示官方 7 大國際商港水域界線、港口位置、最新海象預報、進行中異常通報，以及 179037 航船布告與 49099 人工魚礁禁漁區真實圖資；目前尚無免金鑰官方 TSS／錨泊區圖資。</p>
     </div>
     <div class="text-lg-end">
       <span class="badge rounded-pill text-bg-light text-dark px-3 py-2">Leaflet 1.9.4／OpenStreetMap</span>
-      <div class="mt-2 small">共 <?= h((string) count($zonesData)) ?> 個示範航區、7 港官方水域界線、<?= h((string) count($portsData)) ?> 個港口、<?= h((string) $gisStats['notices']['total']) ?> 筆航船布告、<?= h((string) $gisStats['reefs']['total']) ?> 筆人工魚礁</div>
+      <div class="mt-2 small">
+        <?php if ($zonesData === []): ?>
+          目前尚無免金鑰官方 TSS／錨泊區圖資；7 大國際商港法定界線請檢視「官方國際商港水域界線」圖層。
+        <?php else: ?>
+          共 <?= h((string) count($zonesData)) ?> 筆航區圖資。
+        <?php endif; ?>
+        7 港官方水域界線、<?= h((string) count($portsData)) ?> 個港口、<?= h((string) $gisStats['notices']['total']) ?> 筆航船布告、<?= h((string) $gisStats['reefs']['total']) ?> 筆人工魚礁
+      </div>
     </div>
   </div>
 </div>
@@ -245,7 +252,7 @@ require __DIR__ . '/../includes/header.php';
 <div class="alert alert-warning d-flex align-items-start gap-2" role="note">
   <i class="bi bi-exclamation-triangle-fill mt-1"></i>
   <div>
-    <strong>圖層說明：</strong>「示範航區範圍（3 筆，待官方 TSS／錨區圖資）」仍為示範 WGS84 範圍；「官方國際商港水域界線（7 港）」依交通部航港局 WGS84 座標繪製，為法定商港管制界線，<strong>非法定 TSS 分道航行區或錨泊區</strong>，國內商港布袋（TWBDA）／澎湖（TWMZG）未列入該公告；「航船布告／礙航警示（179037 官方真實）」與「人工魚礁禁漁區（49099 官方真實）」為官方 OpenData 同步之真實圖資。圖面資訊僅供系統展示與教學參考，不得作為實際航行安全或商業營運決策之唯一依據。
+    <strong>圖層說明：</strong>目前尚無免金鑰官方 TSS／錨泊區圖資；7 大國際商港法定界線請檢視「官方國際商港水域界線」圖層（空圖層預設取消勾選、不臆造範圍）。「官方國際商港水域界線（7 港）」依交通部航港局 WGS84 座標繪製，為法定商港管制界線，<strong>非法定 TSS 分道航行區或錨泊區</strong>，國內商港布袋（TWBDA）／澎湖（TWMZG）未列入該公告；「航船布告／礙航警示（179037 官方真實）」與「人工魚礁禁漁區（49099 官方真實）」為官方 OpenData 同步之真實圖資；官方航船布告資料含 1 筆疑似負經度座標異常紀錄（資料庫原值保留），僅於前端繪製時過濾異常範圍並註明「略過 1 筆疑似官方座標異常紀錄」。圖面資訊僅供系統展示與教學參考，不得作為實際航行安全或商業營運決策之唯一依據。
   </div>
 </div>
 
@@ -266,8 +273,8 @@ require __DIR__ . '/../includes/header.php';
         <label class="form-check-label small" for="toggleBoundaries">官方國際商港水域界線（7 港）</label>
       </div>
       <div class="form-check form-switch mb-0">
-        <input class="form-check-input" type="checkbox" role="switch" id="toggleZones" checked>
-        <label class="form-check-label small" for="toggleZones">示範航區範圍</label>
+        <input class="form-check-input" type="checkbox" role="switch" id="toggleZones"<?= $zonesData !== [] ? ' checked' : '' ?>>
+        <label class="form-check-label small" for="toggleZones">TSS／錨泊區圖資（<?= $zonesData !== [] ? h((string) count($zonesData)) . ' 筆' : '目前無資料' ?>）</label>
       </div>
       <div class="form-check form-switch mb-0">
         <input class="form-check-input" type="checkbox" role="switch" id="toggleNotices" checked>
@@ -299,7 +306,10 @@ require __DIR__ . '/../includes/header.php';
   <div class="card-body">
     <div class="port-map-legend" aria-label="圖例">
       <div class="d-flex flex-wrap align-items-center gap-2 w-100">
-        <span class="fw-semibold" style="color:#071a33">示範航區範圍（3 筆，待官方 TSS／錨區圖資）：</span>
+        <span class="fw-semibold" style="color:#071a33">目前尚無免金鑰官方 TSS／錨泊區圖資；7 大國際商港法定界線請檢視「官方國際商港水域界線」圖層。</span>
+      </div>
+      <div class="d-flex flex-wrap align-items-center gap-2 w-100">
+        <span class="small text-muted">TSS／錨泊區圖例（保留供未來官方圖資使用）：</span>
         <span style="color:#1d6fa5">
           <span class="port-legend-swatch dashed" style="border-color:#1d6fa5"></span>TSS 分道通航區
         </span>
@@ -562,7 +572,10 @@ document.addEventListener('DOMContentLoaded', function () {
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
   }).addTo(map);
 
-  var zonesLayer = window.L.layerGroup().addTo(map);
+  var zonesLayer = window.L.layerGroup();
+  if ((payload.zones || []).length > 0) {
+    zonesLayer.addTo(map);
+  }
   var boundariesLayer = window.L.layerGroup().addTo(map);
   var noticesLayer = window.L.layerGroup().addTo(map);
   var reefsLayer = window.L.layerGroup().addTo(map);
@@ -767,6 +780,50 @@ document.addEventListener('DOMContentLoaded', function () {
       });
   }
 
+  function coordinatePairOutOfRange(coord) {
+    if (!Array.isArray(coord) || coord.length < 2) {
+      return false;
+    }
+    var lng = Number(coord[0]);
+    var lat = Number(coord[1]);
+    if (!isFinite(lng) || !isFinite(lat)) {
+      return true;
+    }
+    return lng < 0 || lng > 180 || lat < -90 || lat > 90;
+  }
+
+  function coordinatesOutOfRange(coords) {
+    if (!Array.isArray(coords)) {
+      return false;
+    }
+    if (coords.length >= 2 && typeof coords[0] === 'number' && typeof coords[1] === 'number') {
+      return coordinatePairOutOfRange(coords);
+    }
+    for (var i = 0; i < coords.length; i++) {
+      if (coordinatesOutOfRange(coords[i])) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function featureHasOutOfRangeCoordinate(feature) {
+    var geometry = feature && feature.geometry;
+    if (!geometry) {
+      return false;
+    }
+    if (geometry.type === 'GeometryCollection') {
+      var geometries = Array.isArray(geometry.geometries) ? geometry.geometries : [];
+      for (var g = 0; g < geometries.length; g++) {
+        if (coordinatesOutOfRange(geometries[g] && geometries[g].coordinates)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return coordinatesOutOfRange(geometry.coordinates);
+  }
+
   function loadNotices() {
     var reqId = ++noticesReq;
     var portParam = gisScope === 'all' ? 'ALL' : currentPortCode;
@@ -785,8 +842,18 @@ document.addEventListener('DOMContentLoaded', function () {
         if (!result.ok || !result.data || !Array.isArray(result.data.features)) {
           throw new Error((result.data && result.data.error) ? result.data.error : '回應格式錯誤');
         }
+        var rawFeatures = result.data.features;
+        var validFeatures = [];
+        var skippedInvalidCount = 0;
+        rawFeatures.forEach(function (feature) {
+          if (featureHasOutOfRangeCoordinate(feature)) {
+            skippedInvalidCount++;
+            return;
+          }
+          validFeatures.push(feature);
+        });
         noticesLayer.clearLayers();
-        var geo = window.L.geoJSON(result.data, {
+        var geo = window.L.geoJSON({ type: 'FeatureCollection', features: validFeatures }, {
           style: noticeStyle,
           pointToLayer: noticePointToLayer,
           onEachFeature: function (feature, layer) {
@@ -796,8 +863,15 @@ document.addEventListener('DOMContentLoaded', function () {
           }
         });
         geo.addTo(noticesLayer);
-        var count = result.data.count !== undefined ? result.data.count : result.data.features.length;
+        var baseCount = result.data.count !== undefined ? Number(result.data.count) : rawFeatures.length;
+        if (!isFinite(baseCount) || baseCount < validFeatures.length) {
+          baseCount = validFeatures.length;
+        }
+        var count = Math.max(0, baseCount - skippedInvalidCount);
         var label = '顯示 ' + count + ' 筆（' + (portParam === 'ALL' ? '全台範圍' : portParam + ' 附近') + '，' + (noticeActive === 1 ? '只看有效公告' : '含歷史公告') + '）';
+        if (skippedInvalidCount > 0) {
+          label += '；略過 ' + skippedInvalidCount + ' 筆疑似官方座標異常紀錄';
+        }
         if (result.data.truncated) {
           label += '；全台範圍最多顯示 300 筆';
         }

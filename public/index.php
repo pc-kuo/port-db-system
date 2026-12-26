@@ -46,10 +46,7 @@ $delayCounts = [
     'PENDING' => 0,
 ];
 
-$ruleThresholds = [
-    'OPERATIONAL' => null,
-    'NON_OPERATIONAL' => null,
-];
+$waveAlertRules = [];
 
 $weatherCards = [];
 
@@ -136,7 +133,7 @@ try {
         ':port_id' => $filterPortId,
     ];
 
-    // 資料來源透明度摘要（真實外部資料 vs 示範範圍）
+    // 資料來源透明度摘要（真實外部資料 vs 尚無公開源範圍）
     $stmt = $pdo->prepare(
         "SELECT COUNT(*) AS total_cnt,
                 COALESCE(SUM(CASE WHEN data_source = 'OPEN_METEO' THEN 1 ELSE 0 END), 0) AS open_meteo_cnt
@@ -228,23 +225,8 @@ try {
     $stmt->execute($filterParams);
     $kpi['active_incidents'] = (int) ($stmt->fetchColumn() ?: 0);
 
-    // 啟用中的浪高警戒門檻（由資料庫讀取，不寫死）
-    $stmt = $pdo->prepare(
-        'SELECT berth_category, max_wave_height_m
-           FROM alert_rules
-          WHERE is_active = 1'
-    );
-    $stmt->execute();
-    foreach ($stmt->fetchAll() as $rule) {
-        $category = (string) $rule['berth_category'];
-        if ($category !== 'OPERATIONAL' && $category !== 'NON_OPERATIONAL') {
-            continue;
-        }
-        $threshold = (float) $rule['max_wave_height_m'];
-        if ($ruleThresholds[$category] === null || $threshold < $ruleThresholds[$category]) {
-            $ruleThresholds[$category] = $threshold;
-        }
-    }
+    // 啟用中的浪高警戒分級（WMO Sea State Code；由資料庫讀取，不寫死）
+    $waveAlertRules = marine_load_wave_alert_rules($pdo);
 
     // 各港最新預報與未來 48 小時最高浪高
     $latestStmt = $pdo->prepare(
@@ -276,33 +258,11 @@ try {
         $max48Value = $max48Stmt->fetchColumn();
         $card['max48'] = is_numeric($max48Value) ? (float) $max48Value : null;
 
-        $max48 = $card['max48'];
-        if ($max48 === null) {
-            $card['status_key'] = 'nodata';
-            $card['status_label'] = '無資料';
-            $card['badge_class'] = 'text-bg-secondary';
-            $card['card_class'] = '';
-        } elseif ($ruleThresholds['OPERATIONAL'] !== null && $max48 >= $ruleThresholds['OPERATIONAL']) {
-            $card['status_key'] = 'danger';
-            $card['status_label'] = '警戒超標';
-            $card['badge_class'] = 'text-bg-danger';
-            $card['card_class'] = 'level-danger';
-        } elseif ($ruleThresholds['NON_OPERATIONAL'] !== null && $max48 >= $ruleThresholds['NON_OPERATIONAL']) {
-            $card['status_key'] = 'caution';
-            $card['status_label'] = '注意非作業碼頭';
-            $card['badge_class'] = 'text-bg-warning';
-            $card['card_class'] = 'level-caution';
-        } elseif ($ruleThresholds['OPERATIONAL'] !== null || $ruleThresholds['NON_OPERATIONAL'] !== null) {
-            $card['status_key'] = 'normal';
-            $card['status_label'] = '正常';
-            $card['badge_class'] = 'text-bg-success';
-            $card['card_class'] = 'level-normal';
-        } else {
-            $card['status_key'] = 'norule';
-            $card['status_label'] = '尚未設定門檻';
-            $card['badge_class'] = 'text-bg-secondary';
-            $card['card_class'] = '';
-        }
+        $status = marine_wave_alert_status($card['max48'], $waveAlertRules);
+        $card['status_key'] = $status['key'];
+        $card['status_label'] = $status['label'];
+        $card['badge_class'] = $status['badge_class'];
+        $card['card_class'] = $status['card_class'];
     }
     unset($card);
 
@@ -601,7 +561,7 @@ require __DIR__ . '/../includes/header.php';
 <div class="card port-card mb-4">
   <div class="port-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
     <span><i class="bi bi-database-check me-1"></i>資料來源說明／即時狀態</span>
-    <span class="small text-muted fw-normal">區分真實外部資料、系統紀錄與示範範圍</span>
+    <span class="small text-muted fw-normal">區分真實外部資料、系統紀錄與尚無公開源範圍</span>
   </div>
   <div class="card-body">
     <div class="row g-3 small">
@@ -629,8 +589,8 @@ require __DIR__ . '/../includes/header.php';
       <div class="col-12 col-md-6 col-xl-3">
         <div class="border rounded-3 p-3 h-100">
           <div class="fw-semibold mb-1"><i class="bi bi-geo-alt me-1"></i>航行區域</div>
-          <div class="mb-1"><code>shipping_zones</code> <span class="badge port-badge-demo">示範範圍</span></div>
-          <div class="text-muted">仍為示範 WGS84 範圍（<?= h(number_format($sourceSummary['zone_total'])) ?> 筆），待官方座標覆蓋（T7 暫未找到）。</div>
+          <div class="mb-1"><code>shipping_zones</code> <span class="badge port-badge-demo">尚無官方圖資</span></div>
+          <div class="text-muted">目前尚無免金鑰官方 TSS／錨泊區圖資；7 大國際商港法定界線請檢視地圖頁「官方國際商港水域界線」圖層。</div>
         </div>
       </div>
     </div>
@@ -697,7 +657,7 @@ require __DIR__ . '/../includes/header.php';
 <div class="card port-card mb-4">
   <div class="port-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
     <span><i class="bi bi-broadcast-pin me-1"></i>港口海象警示燈號</span>
-    <span class="small text-muted fw-normal">依未來 48 小時最高浪高對照啟用中 alert_rules 門檻判定（動態 9 港）</span>
+    <span class="small text-muted fw-normal">依未來 48 小時最高浪高對照啟用中 alert_rules（WMO Sea State Code 分級）判定（動態 9 港）</span>
   </div>
   <div class="card-body">
     <div class="row g-3">
@@ -731,11 +691,14 @@ require __DIR__ . '/../includes/header.php';
               </div>
             </div>
             <div class="port-threshold-note mt-3 pt-2 border-top">
-              門檻（alert_rules）：作業碼頭 <?= h($formatNullableNumber($ruleThresholds['OPERATIONAL'], 2, ' m')) ?>／非作業碼頭 <?= h($formatNullableNumber($ruleThresholds['NON_OPERATIONAL'], 2, ' m')) ?>
+              門檻（alert_rules，WMO Sea State Code）：<?= h(marine_format_wave_alert_thresholds($waveAlertRules)) ?>
             </div>
           </div>
         </div>
       <?php endforeach; ?>
+    </div>
+    <div class="port-data-note mt-3">
+      <i class="bi bi-info-circle me-1"></i><?= h(marine_wave_alert_disclaimer()) ?>
     </div>
   </div>
 </div>
