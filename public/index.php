@@ -421,7 +421,8 @@ try {
         ];
     }
 } catch (Throwable $e) {
-    $dbError = $e->getMessage();
+    error_log('[public/index] 資料庫讀取失敗: ' . $e->getMessage());
+    $dbError = '資料庫暫時無法讀取，請稍後再試。';
 }
 
 $selectedPortName = '全部 9 港';

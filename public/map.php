@@ -202,10 +202,12 @@ try {
             }
         }
     } catch (Throwable $e) {
-        $gisStatsError = $e->getMessage();
+        error_log('[public/map] 圖資統計查詢失敗: ' . $e->getMessage());
+        $gisStatsError = '資料庫暫時無法讀取，請稍後再試。';
     }
 } catch (Throwable $e) {
-    $dbError = $e->getMessage();
+    error_log('[public/map] 地圖資料讀取失敗: ' . $e->getMessage());
+    $dbError = '資料庫暫時無法讀取，請稍後再試。';
 }
 
 $mapPayload = [

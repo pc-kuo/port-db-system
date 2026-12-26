@@ -58,7 +58,7 @@ port-db-system/
 │  ├─ migration_stage7c2_cwa.sql    # 7C-2 只增不改遷移（marine_observations）
 │  ├─ migration_stage8b_multiport.sql        # 8B 只增不改遷移（port_cwa_stations／port_data_sources 等）
 │  ├─ migration_stage8c1_enable_sources.sql  # 8C-1 只增不改遷移（新港來源啟用）
-│  ├─ port_db_latest.sql       # 階段 7C-3 快照（大檔，已 gitignore）
+│  ├─ port_db_latest.sql       # 目前 18 表最新快照（大檔，已 gitignore；舊 16 表階段 7C-3 另存 port_db_stage7c3_16tables.sql）
 │  ├─ port_db_before_*.sql     # 各階段前置備份（含 stage8b／stage8c1／stage8c2，已 gitignore）
 │  └─ raw/                     # 外部原始檔（已 gitignore，僅 .gitkeep 追蹤）
 ├─ scripts/
@@ -129,12 +129,12 @@ port-db-system/
 | Open-Meteo 預報 | 有 | 有 | 有 | 有 | 有 | 有 | 有 | 有 | 有 |
 | CWA 即時海況／潮位（18 站＝9 港 × BUOY＋TIDE） | 有 | 有 | 有 | 有（浮標浪高僅 11 筆有值） | 有 | 有（浮標浪高 24 筆有值） | 有（浮標站亦含潮位欄位，原樣保留） | 浮標站 `WRA005` 全缺測（清洗為 NULL）；潮位站有值 | 有 |
 | tpnet T5／T6／T7 資料源 | 既有 8157／16826／16826_in | 既有 17017／17018 | T5／T6／T7 | T5／T6／T7（另有 LOCAL） | T5／T7（T6 為空 placeholder） | T5（T6／T7 空 placeholder） | T5／T6（T7 空 placeholder） | T5／T6／T7 | T5／T6／T7 |
-| 航船布告（有效，`near_port`） | 413 | 102 | 156 | 613 | 25 | 140 | 66 | 322 | 63 |
+| 航船布告（有效，`near_port`） | 413 | 102 | 156 | 613 | 25 | 140 | 66 | 322 | 64 |
 | 人工魚礁（`near_port`） | 13 | 9 | 5 | 7 | 4 | 3 | 9 | 1 | 11 |
 
 - `port_data_sources` 共 **99 列＝9 港 × 11 類別**（月報、碼頭、門哨、TPNET T4／T5／T6／T7、郵輪預報／歷史、渡輪預報／歷史），登錄狀態分 `AVAILABLE`／`EMPTY_PLACEHOLDER`／`UNAVAILABLE`；`TWBDA`、`TWMZG` 月報為 `UNAVAILABLE`（3 筆可用來源、7／5 筆無資料）。
 - `port_cwa_stations` 共 **18 站**（每港 1 浮標＋1 潮位）：TWKHH `C4P01`／`COMC08`、TWKEL `C4B01`／`OAC004`、TWTPE `C4A06`／`C6AH2`、TWTXG `C4F01`／`C6F01`、TWHUN `46699A`／`C4T01`、TWSUO `46706A`／`C4U01`、TWAPG `4A`／`C6N01`、TWBDA `C4L02`／`WRA005`、TWMZG `46735A`／`C4W02`。
-- 前台 `public/index.php` 支援 `?port=ALL|{9 港代碼}` 白名單篩選（KPI／延遲分布／最新動態／海象對照）並提供「9 港營運與海象總覽」表；`public/analytics.php` 支援 `?port=ALL|{9 港代碼}`（無月報港口誠實提示，不臆造數字）與 `?year=`；`public/movements.php` 港口篩選與 7 港 tpnet 來源標籤動態產生；`public/map.php` 動態 9 港定位、圖層切換與各港 GIS 統計。`TWBDA`、`TWMZG` 無月報；`TWSUO` 門哨欄位為 NULL、`TWHUN` 2025 門哨為 0、2026 門哨與 2026-09～10 吞吐量尚未發布、2001～2011 郵輪旅客為 NULL，皆於前台誠實標註。
+- 前台 `public/index.php` 支援 `?port=ALL|{9 港代碼}` 白名單篩選（KPI／延遲分布／最新動態／海象對照）並提供「9 港營運與海象總覽」表；`public/analytics.php` 支援 `?port=ALL|{9 港代碼}`（無月報港口誠實提示，不臆造數字）與 `?year=`；`public/movements.php` 港口篩選參數採用 `port_id`（`ports.id` 整數，非 `port_code`；例如花蓮港 `port_id=10`）與 7 港 tpnet 來源標籤動態產生；`public/map.php` 動態 9 港定位、圖層切換與各港 GIS 統計。`TWBDA`、`TWMZG` 無月報；`TWSUO` 門哨欄位為 NULL、`TWHUN` 2025 門哨為 0、2026 門哨與 2026-09～10 吞吐量尚未發布、2001～2011 郵輪旅客為 NULL，皆於前台誠實標註。
 
 ## 前台免 F5 自動刷新與即時資料端點
 
@@ -159,9 +159,9 @@ port-db-system/
   - 所有動態 DOM 更新一律使用 `textContent`／`createElement` 等安全 DOM 建立函式（完全不使用 `innerHTML`／`outerHTML`／`document.write`／`eval`，防 XSS）。
   - `movements.php` 處於非第 1 頁或任何篩選／搜尋狀態時，僅更新頂部狀態列並顯示「篩選檢視中，保留當前列表（僅更新狀態列）」，不覆寫使用者正在查閱的歷史結果；首頁則同步更新 KPI、最新動態表格、9 港總覽表與中央氣象署實測對照區塊。
 
-## 18 張資料表真實度對照表（階段 8C-2）
+## 18 張資料表真實度對照表（階段 8C-2 示範實測快照，會隨排程持續成長）
 
-> 下表筆數為階段 8C-2 驗收實測值（18 張資料表皆為 InnoDB／`utf8mb4_unicode_ci`）；`vessel_movements`、`vessels`、`sync_logs` 等自動同步資料表會隨 5 層排程持續更新，實際筆數以現場查詢與 `scripts/verify_db.php` 為準。
+> 下表筆數為階段 8C-2 示範實測快照，會隨排程持續成長（18 張資料表皆為 InnoDB／`utf8mb4_unicode_ci`）；`vessel_movements`、`vessels`、`sync_logs`、`marine_observations` 等自動同步資料表會隨 5 層排程持續更新，實際筆數以現場查詢與 `scripts/verify_db.php` 為準。
 
 | 資料表 | 階段 8C-2 實測筆數 | 分類 | 真實度／說明 |
 |---|---:|---|---|
@@ -369,7 +369,7 @@ Unregister-ScheduledTask -TaskName "PortDbSystem_Sync_Daily" -Confirm:$false
 cmd /c "C:\xampp\mysql\bin\mysqldump.exe -u root --default-character-set=utf8mb4 --single-transaction --triggers --routines port_db > C:\xampp\htdocs\port-db-system\database\port_db_latest.sql"
 ```
 
-- 階段 7C-3 曾產出 `database/port_db_latest.sql`（16 表快照）；階段 8B／8C-1／8C-2 另有前置備份 `port_db_before_stage8b.sql`、`port_db_before_stage8c1.sql`、`port_db_before_stage8c2.sql`。`database/port_db_*.sql` 均屬大型本機備份／快照，已由 `.gitignore` 排除，不可加入版本控制。
+- `database/port_db_latest.sql` 為目前 18 表最新快照（以 `mysqldump --default-character-set=utf8mb4 --single-transaction --triggers --routines` 產生）；階段 7C-3 的 16 表舊快照已保留為 `database/port_db_stage7c3_16tables.sql`。階段 8B／8C-1／8C-2 另有前置備份 `port_db_before_stage8b.sql`、`port_db_before_stage8c1.sql`、`port_db_before_stage8c2.sql`。`database/port_db_*.sql` 均屬大型本機備份／快照，已由 `.gitignore` 排除，不可加入版本控制。
 - 各階段前置備份（`port_db_before_stage4b2.sql`、`port_db_before_stage4c.sql`、`port_db_before_stage4d.sql`、`port_db_before_stage5.sql`、`port_db_before_stage6.sql`、`port_db_before_stage7b.sql`、`port_db_before_stage7b2.sql`、`port_db_before_stage7c1.sql`、`port_db_before_stage7c2.sql`、`port_db_before_stage8b.sql`、`port_db_before_stage8c1.sql`、`port_db_before_stage8c2.sql`、`port_db_before_realdata.sql`、`port_db_final_realdata.sql` 等）皆保留於 `database/`，不進版控、不刪除。
 
 ### 還原最終快照（請先確認目標資料庫可覆蓋並停止排程）
@@ -403,5 +403,5 @@ cmd /c "C:\xampp\mysql\bin\mysql.exe -u root --default-character-set=utf8mb4 por
 C:\xampp\php\php.exe C:\xampp\htdocs\port-db-system\scripts\verify_db.php
 ```
 
-- HTTP 快速檢查（唯讀）：`public/api_live.php`（`port=ALL` 與 9 港代碼皆 200、非法 `port`／超出範圍 `limit` 回 400、`ports_summary` 正常）、`public/api_gis.php`（`layer=notices|reefs`＋9 港白名單、非法 `port` 回 400）、`public/index.php`（預設、`?port=TWTXG`、`?port=TWBDA`）、`public/movements.php?port=TWHUN`、`public/analytics.php`（單港／對照）、`public/map.php`、後台 `admin/index.php` 與 `admin/import_sync.php`（ADMIN／OPERATOR 200、VIEWER 403、未登入 302、無 CSRF POST 403、21 張健康卡片與 9 港來源矩陣）、`scripts/*.php`／`includes/*.php`／`config/config.local.php`／`.git`／備份 SQL（直接存取 403）。
+- HTTP 快速檢查（唯讀）：`public/api_live.php`（`port=ALL` 與 9 港代碼皆 200、非法 `port`／超出範圍 `limit` 回 400、`ports_summary` 正常）、`public/api_gis.php`（`layer=notices|reefs`＋9 港白名單、非法 `port` 回 400）、`public/index.php`（預設、`?port=TWTXG`、`?port=TWBDA`）、`public/movements.php?port_id=10`（花蓮港；參數為 `ports.id` 整數）、`public/analytics.php`（單港／對照）、`public/map.php`、後台 `admin/index.php` 與 `admin/import_sync.php`（ADMIN／OPERATOR 200、VIEWER 403、未登入 302、無 CSRF POST 403、21 張健康卡片與 9 港來源矩陣）、`scripts/*.php`／`includes/*.php`／`config/config.local.php`／`.git`／備份 SQL（直接存取 403）。
 - 語法檢查：`C:\xampp\php\php.exe -d error_reporting=E_ALL -l <檔案>`（零語法錯誤與棄用警告）。

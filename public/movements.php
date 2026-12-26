@@ -102,7 +102,8 @@ try {
     $stmt->execute();
     $ports = $stmt->fetchAll();
 } catch (Throwable $e) {
-    $dbError = $e->getMessage();
+    error_log('[public/movements] 港口清單讀取失敗: ' . $e->getMessage());
+    $dbError = '資料庫暫時無法讀取，請稍後再試。';
 }
 
 $validPortIds = [];
@@ -299,7 +300,8 @@ if ($pdo !== null && $dbError === null) {
         $dataStmt->execute();
         $rows = $dataStmt->fetchAll();
     } catch (Throwable $e) {
-        $dbError = $e->getMessage();
+        error_log('[public/movements] 船舶動態查詢失敗: ' . $e->getMessage());
+        $dbError = '資料庫暫時無法讀取，請稍後再試。';
         $rows = [];
         $totalRows = 0;
         $totalPages = 1;
