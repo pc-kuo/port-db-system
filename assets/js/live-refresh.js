@@ -573,7 +573,7 @@
             'span',
             'text-muted',
             '（' + (station.station_id || '—') + '；主站 ' + (station.primary_station_id || '—') + ' '
-              + (station.fallback_reason_label || '主站無有效浮標值') + '）'
+              + (station.fallback_reason_label || '無有效浮標值') + '）'
           ));
         } else {
           nameLine.appendChild(document.createTextNode(obsLabel + '：' + (station.station_name || '—')));

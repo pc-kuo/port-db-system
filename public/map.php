@@ -226,11 +226,11 @@ require __DIR__ . '/../includes/header.php';
   <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-start gap-3">
     <div>
       <h1>航道錨區地圖</h1>
-      <p>以 Leaflet 1.9.4 與 OpenStreetMap 圖磚展示 WGS84 航行區域多邊形、港口位置、最新海象預報、進行中異常通報，以及 179037 航船布告與 49099 人工魚礁禁漁區真實圖資。</p>
+      <p>以 Leaflet 1.9.4 與 OpenStreetMap 圖磚展示 WGS84 航行區域多邊形、官方 7 大國際商港水域界線、港口位置、最新海象預報、進行中異常通報，以及 179037 航船布告與 49099 人工魚礁禁漁區真實圖資。</p>
     </div>
     <div class="text-lg-end">
       <span class="badge rounded-pill text-bg-light text-dark px-3 py-2">Leaflet 1.9.4／OpenStreetMap</span>
-      <div class="mt-2 small">共 <?= h((string) count($zonesData)) ?> 個示範航區、<?= h((string) count($portsData)) ?> 個港口、<?= h((string) $gisStats['notices']['total']) ?> 筆航船布告、<?= h((string) $gisStats['reefs']['total']) ?> 筆人工魚礁</div>
+      <div class="mt-2 small">共 <?= h((string) count($zonesData)) ?> 個示範航區、7 港官方水域界線、<?= h((string) count($portsData)) ?> 個港口、<?= h((string) $gisStats['notices']['total']) ?> 筆航船布告、<?= h((string) $gisStats['reefs']['total']) ?> 筆人工魚礁</div>
     </div>
   </div>
 </div>
@@ -245,7 +245,7 @@ require __DIR__ . '/../includes/header.php';
 <div class="alert alert-warning d-flex align-items-start gap-2" role="note">
   <i class="bi bi-exclamation-triangle-fill mt-1"></i>
   <div>
-    <strong>圖層說明：</strong>「示範航區範圍（待官方港區 TSS／錨區圖資）」仍為示範 WGS84 範圍；「航船布告／礙航警示（179037 官方真實）」與「人工魚礁禁漁區（49099 官方真實）」為官方 OpenData 同步之真實圖資。圖面資訊僅供系統展示與教學參考，不得作為實際航行安全或商業營運決策之唯一依據。
+    <strong>圖層說明：</strong>「示範航區範圍（3 筆，待官方 TSS／錨區圖資）」仍為示範 WGS84 範圍；「官方國際商港水域界線（7 港）」依交通部航港局 WGS84 座標繪製，為法定商港管制界線，<strong>非法定 TSS 分道航行區或錨泊區</strong>，國內商港布袋（TWBDA）／澎湖（TWMZG）未列入該公告；「航船布告／礙航警示（179037 官方真實）」與「人工魚礁禁漁區（49099 官方真實）」為官方 OpenData 同步之真實圖資。圖面資訊僅供系統展示與教學參考，不得作為實際航行安全或商業營運決策之唯一依據。
   </div>
 </div>
 
@@ -261,6 +261,10 @@ require __DIR__ . '/../includes/header.php';
       <?php endforeach; ?>
     </div>
     <div class="d-flex flex-wrap align-items-center gap-3">
+      <div class="form-check form-switch mb-0">
+        <input class="form-check-input" type="checkbox" role="switch" id="toggleBoundaries" checked>
+        <label class="form-check-label small" for="toggleBoundaries">官方國際商港水域界線（7 港）</label>
+      </div>
       <div class="form-check form-switch mb-0">
         <input class="form-check-input" type="checkbox" role="switch" id="toggleZones" checked>
         <label class="form-check-label small" for="toggleZones">示範航區範圍</label>
@@ -294,25 +298,36 @@ require __DIR__ . '/../includes/header.php';
 <div class="card port-card mb-3">
   <div class="card-body">
     <div class="port-map-legend" aria-label="圖例">
-      <span class="fw-semibold" style="color:#071a33">示範航區範圍（待官方港區 TSS／錨區圖資）：</span>
-      <span style="color:#1d6fa5">
-        <span class="port-legend-swatch dashed" style="border-color:#1d6fa5"></span>TSS 分道通航區
-      </span>
-      <span style="color:#2a9d8f">
-        <span class="port-legend-box" style="border-color:#2a9d8f; background:rgba(42,157,143,0.25)"></span>ANCHORAGE 錨泊區
-      </span>
-      <span style="color:#c0392b">
-        <span class="port-legend-swatch" style="border-color:#c0392b; border-top-style:dotted"></span>RESTRICTED 限制區
-      </span>
-      <span style="color:#c2410c">
-        <span class="port-legend-swatch" style="border-color:#c2410c"></span>航船布告／礙航警示（179037 官方真實）
-      </span>
-      <span style="color:#0f766e">
-        <span class="port-legend-box" style="border-color:#0f766e; background:rgba(20,184,166,0.25)"></span>人工魚礁禁漁區（49099 官方真實）
-      </span>
-      <span style="color:#8a6510">
-        <span class="port-legend-box" style="border-color:#071a33; border-radius:50%; background:#f4c95d"></span>港口標記
-      </span>
+      <div class="d-flex flex-wrap align-items-center gap-2 w-100">
+        <span class="fw-semibold" style="color:#071a33">示範航區範圍（3 筆，待官方 TSS／錨區圖資）：</span>
+        <span style="color:#1d6fa5">
+          <span class="port-legend-swatch dashed" style="border-color:#1d6fa5"></span>TSS 分道通航區
+        </span>
+        <span style="color:#2a9d8f">
+          <span class="port-legend-box" style="border-color:#2a9d8f; background:rgba(42,157,143,0.25)"></span>ANCHORAGE 錨泊區
+        </span>
+        <span style="color:#c0392b">
+          <span class="port-legend-swatch" style="border-color:#c0392b; border-top-style:dotted"></span>RESTRICTED 限制區
+        </span>
+      </div>
+      <div class="d-flex flex-wrap align-items-center gap-2 w-100">
+        <span class="fw-semibold" style="color:#071a33">官方國際商港水域界線（7 港，航港局 WGS84）：</span>
+        <span style="color:#6d28d9">
+          <span class="port-legend-swatch dashed" style="border-color:#6d28d9; border-top-width:4px"></span>海側開放界線（法定商港管制界線，非 TSS／錨泊區）
+        </span>
+      </div>
+      <div class="d-flex flex-wrap align-items-center gap-2 w-100">
+        <span class="fw-semibold" style="color:#071a33">其他官方圖資與港口：</span>
+        <span style="color:#c2410c">
+          <span class="port-legend-swatch" style="border-color:#c2410c"></span>航船布告／礙航警示（179037 官方真實）
+        </span>
+        <span style="color:#0f766e">
+          <span class="port-legend-box" style="border-color:#0f766e; background:rgba(20,184,166,0.25)"></span>人工魚礁禁漁區（49099 官方真實）
+        </span>
+        <span style="color:#8a6510">
+          <span class="port-legend-box" style="border-color:#071a33; border-radius:50%; background:#f4c95d"></span>港口標記
+        </span>
+      </div>
     </div>
   </div>
 </div>
@@ -358,6 +373,12 @@ require __DIR__ . '/../includes/header.php';
         <div class="mt-1" id="reefsLayerStatus">圖層載入中…</div>
       </div>
     </div>
+    <div class="border-top mt-3 pt-2 small">
+      <div class="fw-semibold mb-1"><i class="bi bi-bounding-box me-1" style="color:#6d28d9"></i>官方國際商港水域界線（航港局 WGS84）</div>
+      <div class="text-muted">資料來源：交通部航港局〈我國國際商港區域（水域經緯度座標及港區界線）〉；法定商港管制界線，非法定 TSS／錨泊區，國內商港布袋／澎湖未列入。</div>
+      <div class="mt-1" id="boundariesLayerStatus">圖層載入中…</div>
+      <div class="alert alert-info py-2 px-3 mt-2 mb-0 d-none" id="boundariesNoDataNote" role="status"></div>
+    </div>
     <?php if ($gisStatsError !== null): ?>
       <div class="text-danger small mt-2">圖資統計查詢失敗：<?= h($gisStatsError) ?></div>
     <?php endif; ?>
@@ -366,7 +387,7 @@ require __DIR__ . '/../includes/header.php';
 
 <div class="port-data-note d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
   <span>
-    <i class="bi bi-info-circle me-1"></i>航船布告與人工魚礁圖層由 <code>public/api_gis.php</code> 依目前港口與範圍動態載入（不將全部筆數直接內嵌於 HTML）；點擊圖徵可檢視詳細資訊。
+    <i class="bi bi-info-circle me-1"></i>官方國際商港水域界線、航船布告與人工魚礁圖層由 <code>public/api_gis.php</code> 依目前港口與範圍動態載入（不將全部筆數直接內嵌於 HTML）；點擊圖徵可檢視詳細資訊。
   </span>
   <span>
     圖磚來源：<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>（OpenStreetMap）
@@ -493,6 +514,41 @@ document.addEventListener('DOMContentLoaded', function () {
     return el('span', '', p.reef_name || '');
   }
 
+  function formatVertexOrder(order) {
+    if (!Array.isArray(order)) {
+      return '—';
+    }
+    var hasNested = order.some(function (item) {
+      return Array.isArray(item);
+    });
+    if (hasNested) {
+      return order.map(function (part) {
+        return Array.isArray(part) ? part.join('→') : String(part);
+      }).join(' ／ ');
+    }
+    return order.join('→');
+  }
+
+  function buildBoundaryPopup(props) {
+    var p = props || {};
+    var wrap = el('div', 'port-marker-popup');
+    wrap.appendChild(el('div', 'popup-title', '官方國際商港水域界線：' + (p.port_name_zh || p.port_code || '')));
+    addRow(wrap, '港口代碼：', p.port_code);
+    addRow(wrap, '頂點順序：', formatVertexOrder(p.vertex_order));
+    var geomSpan = addRow(wrap, '界線說明：', p.geometry_type_note);
+    geomSpan.style.whiteSpace = 'pre-line';
+    addRow(wrap, '來源：', p.source_title);
+    var noteSpan = addRow(wrap, '備註：', p.source_note);
+    noteSpan.style.whiteSpace = 'pre-line';
+    wrap.appendChild(el('div', 'text-muted mt-1', '非法定 TSS／錨泊區；國內商港布袋（TWBDA）／澎湖（TWMZG）未列入此公告。'));
+    return wrap;
+  }
+
+  function buildBoundaryTooltip(props) {
+    var p = props || {};
+    return el('span', '', (p.port_name_zh || p.port_code || '') + '（官方國際商港水域界線）');
+  }
+
   var views = payload.views || {};
   var portCodes = payload.portCodes || {};
   var apiBase = payload.apiBase || '/port-db-system/public/api_gis.php';
@@ -507,6 +563,7 @@ document.addEventListener('DOMContentLoaded', function () {
   }).addTo(map);
 
   var zonesLayer = window.L.layerGroup().addTo(map);
+  var boundariesLayer = window.L.layerGroup().addTo(map);
   var noticesLayer = window.L.layerGroup().addTo(map);
   var reefsLayer = window.L.layerGroup().addTo(map);
   var portsLayer = window.L.layerGroup().addTo(map);
@@ -609,12 +666,106 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   }
 
+  function boundaryStyle() {
+    return {
+      color: '#6d28d9',
+      weight: 4,
+      opacity: 0.95,
+      dashArray: '12 6',
+      lineCap: 'round',
+      lineJoin: 'round',
+      fill: false
+    };
+  }
+
   var currentViewKey = defaultKey;
   var currentPortCode = portCodes[defaultKey] || '';
   var noticeActive = 1;
   var gisScope = 'nearby';
   var noticesReq = 0;
   var reefsReq = 0;
+  var boundariesReq = 0;
+  var domesticPortLabels = { TWBDA: '布袋港', TWMZG: '澎湖港（馬公）' };
+
+  function setBoundariesNoDataNote(message) {
+    var node = document.getElementById('boundariesNoDataNote');
+    if (!node) {
+      return;
+    }
+    var text = message ? String(message) : '';
+    node.textContent = text;
+    node.classList.toggle('d-none', text === '');
+  }
+
+  function updateDomesticBoundaryHint() {
+    var domesticName = domesticPortLabels[currentPortCode];
+    if (!domesticName) {
+      if (gisScope === 'all') {
+        setBoundariesNoDataNote('');
+      }
+      return;
+    }
+    if (gisScope === 'all') {
+      setBoundariesNoDataNote(domesticName + '（' + currentPortCode + '）為國內商港，未列入航港局國際商港區域座標公告；目前「全台範圍」僅顯示 7 大國際商港官方水域界線。');
+    } else {
+      setBoundariesNoDataNote(domesticName + '（' + currentPortCode + '）為國內商港，未列入航港局國際商港區域座標公告，因此無官方水域界線資料。');
+    }
+  }
+
+  function loadBoundaries() {
+    var reqId = ++boundariesReq;
+    var portParam = gisScope === 'all' ? 'ALL' : currentPortCode;
+    var url = apiBase + '?layer=boundaries&port=' + encodeURIComponent(portParam);
+    setStatus('boundariesLayerStatus', '圖層載入中…');
+    setBoundariesNoDataNote('');
+    fetch(url, { headers: { 'Accept': 'application/json' } })
+      .then(function (res) {
+        return res.json().then(function (data) {
+          return { ok: res.ok, data: data };
+        });
+      })
+      .then(function (result) {
+        if (reqId !== boundariesReq) {
+          return;
+        }
+        if (!result.ok || !result.data || !Array.isArray(result.data.features)) {
+          throw new Error((result.data && result.data.error) ? result.data.error : '回應格式錯誤');
+        }
+        boundariesLayer.clearLayers();
+        var features = result.data.features;
+        if (features.length > 0) {
+          var geo = window.L.geoJSON(result.data, {
+            style: boundaryStyle,
+            onEachFeature: function (feature, layer) {
+              var props = feature.properties || {};
+              layer.bindPopup(buildBoundaryPopup(props));
+              layer.bindTooltip(buildBoundaryTooltip(props), { sticky: true });
+            }
+          });
+          geo.addTo(boundariesLayer);
+        }
+        var count = result.data.count !== undefined ? result.data.count : features.length;
+        var note = result.data.meta && result.data.meta.note ? String(result.data.meta.note) : '';
+        setStatus('boundariesLayerStatus', '顯示 ' + count + ' 筆（' + (portParam === 'ALL' ? '全台範圍 7 大國際商港' : portParam + ' 官方水域界線') + '）');
+        if (count === 0) {
+          if (portParam === 'TWBDA' || portParam === 'TWMZG') {
+            setBoundariesNoDataNote(note || ('目前港口（' + portParam + '）為國內商港，未列入航港局國際商港區域座標公告，因此無官方水域界線資料。'));
+          } else if (note) {
+            setBoundariesNoDataNote(note);
+          }
+        } else if (domesticPortLabels[currentPortCode]) {
+          updateDomesticBoundaryHint();
+        }
+      })
+      .catch(function (err) {
+        if (reqId !== boundariesReq) {
+          return;
+        }
+        boundariesLayer.clearLayers();
+        setStatus('boundariesLayerStatus', '載入失敗：' + (err && err.message ? err.message : '未知錯誤'));
+        setBoundariesNoDataNote('');
+      });
+  }
 
   function loadNotices() {
     var reqId = ++noticesReq;
@@ -709,6 +860,15 @@ document.addEventListener('DOMContentLoaded', function () {
   }
 
   function reloadGisLayers() {
+    var boundariesToggle = document.getElementById('toggleBoundaries');
+    if (boundariesToggle && boundariesToggle.checked) {
+      loadBoundaries();
+    } else {
+      boundariesReq++;
+      boundariesLayer.clearLayers();
+      setStatus('boundariesLayerStatus', '圖層已關閉');
+      setBoundariesNoDataNote('');
+    }
     var noticesToggle = document.getElementById('toggleNotices');
     if (noticesToggle && noticesToggle.checked) {
       loadNotices();
@@ -725,6 +885,20 @@ document.addEventListener('DOMContentLoaded', function () {
       reefsLayer.clearLayers();
       setStatus('reefsLayerStatus', '圖層已關閉');
     }
+  }
+
+  var boundariesToggle = document.getElementById('toggleBoundaries');
+  if (boundariesToggle) {
+    boundariesToggle.addEventListener('change', function () {
+      if (boundariesToggle.checked) {
+        loadBoundaries();
+      } else {
+        boundariesReq++;
+        boundariesLayer.clearLayers();
+        setStatus('boundariesLayerStatus', '圖層已關閉');
+        setBoundariesNoDataNote('');
+      }
+    });
   }
 
   var zonesToggle = document.getElementById('toggleZones');
@@ -798,10 +972,13 @@ document.addEventListener('DOMContentLoaded', function () {
       });
       if (gisScope === 'nearby') {
         reloadGisLayers();
+      } else if (boundariesToggle && boundariesToggle.checked) {
+        updateDomesticBoundaryHint();
       }
     });
   });
 
+  loadBoundaries();
   loadNotices();
   loadReefs();
 });

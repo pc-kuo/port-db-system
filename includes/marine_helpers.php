@@ -342,17 +342,18 @@ function marine_finalize_station(
 }
 
 /**
- * 備援測站改用原因的中文說明（前台誠實標示用）。
+ * 備援測站改用原因的中文說明（前台會在前面組裝「主站 {station_id} 」，
+ * 因此此處不重複「主站」字樣，避免出現「主站 WRA005 主站全數缺測」）。
  */
 function marine_fallback_reason_label(?string $reason): string
 {
     return match ($reason) {
-        'primary_no_observation' => '主站尚無觀測資料',
-        'primary_all_missing' => '主站全數缺測',
-        'primary_latest_wave_missing' => '主站最新時段浪高缺測',
-        'primary_latest_sea_temp_missing' => '主站最新時段海溫缺測',
-        'primary_latest_wave_and_sea_temp_missing' => '主站最新時段浪高與海溫缺測',
-        default => '主站無有效浮標值',
+        'primary_no_observation' => '尚無觀測資料',
+        'primary_all_missing' => '全數缺測',
+        'primary_latest_wave_missing' => '最新時段浪高缺測',
+        'primary_latest_sea_temp_missing' => '最新時段海溫缺測',
+        'primary_latest_wave_and_sea_temp_missing' => '最新時段浪高與海溫缺測',
+        default => '無有效浮標值',
     };
 }
 

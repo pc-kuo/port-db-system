@@ -1,6 +1,6 @@
 # 港灣動態歸檔、碼頭指泊與營運分析資料庫系統
 
-本專案為**純資料庫系統**（原生 PHP + MariaDB，無 AI／LLM、無 Composer／Node 套件），階段 8 已擴充為**動態 9 港**（高雄港、基隆港、臺北港、臺中港、花蓮港、蘇澳港、安平港、布袋港、澎湖港（馬公）），港口白名單統一由 `includes/port_registry.php` 讀取 `ports` 表。整合港務 OpenData（既有 8157／16826／16826_in／17017／17018 船舶動態＋7 港 tpnet type=5／6／7 進港預報／進港實際／出港實際、8365／8368／8369／8366 月營運統計、43488／43479 既有雙港與 43480／43489／43490／157870 門哨進出車輛年報、100783／73218 既有雙港與 8133／67140 碼頭設施）、免金鑰真實海域與礙航圖資（179037 航船布告 GeoJSON、49099 人工魚礁禁漁區）、9 港 Open-Meteo 海氣象預報與 9 港 18 主站＋4 備援浮標站（共 22 站）中央氣象署即時海況／潮位觀測（O-B0076-001 測站中繼資料、O-B0075-001 數值實測；主站優先、必要時明示備援測站），並以 99641（交通部航港局船舶動態）一次性回補既有船舶船籍欄位；提供前台資料查詢、圖表、地圖、每 60 秒免 F5 自動刷新（唯讀端點 `public/api_live.php`，含 9 港 `ports_summary`）與後台維運管理（21 張健康卡片＋9 港 × 外部資料來源登錄矩陣）。
+本專案為**純資料庫系統**（原生 PHP + MariaDB，無 AI／LLM、無 Composer／Node 套件），階段 8 已擴充為**動態 9 港**（高雄港、基隆港、臺北港、臺中港、花蓮港、蘇澳港、安平港、布袋港、澎湖港（馬公）），港口白名單統一由 `includes/port_registry.php` 讀取 `ports` 表。整合港務 OpenData（既有 8157／16826／16826_in／17017／17018 船舶動態＋7 港 tpnet type=5／6／7 進港預報／進港實際／出港實際、8365／8368／8369／8366 月營運統計、43488／43479 既有雙港與 43480／43489／43490／157870 門哨進出車輛年報、100783／73218 既有雙港與 8133／67140 碼頭設施）、免金鑰真實海域與礙航圖資（179037 航船布告 GeoJSON、49099 人工魚礁禁漁區）、依交通部航港局 PDF 公告建立之 7 大國際商港官方水域界線 GeoJSON（階段 8E，WGS84；國內商港布袋／澎湖未列入公告）、9 港 Open-Meteo 海氣象預報與 9 港 18 主站＋4 備援浮標站（共 22 站）中央氣象署即時海況／潮位觀測（O-B0076-001 測站中繼資料、O-B0075-001 數值實測；主站優先、必要時明示備援測站），並以 99641（交通部航港局船舶動態）一次性回補既有船舶船籍欄位；提供前台資料查詢、圖表、地圖、每 60 秒免 F5 自動刷新（唯讀端點 `public/api_live.php`，含 9 港 `ports_summary`）與後台維運管理（21 張健康卡片＋9 港 × 外部資料來源登錄矩陣）。
 
 ## 執行環境
 
@@ -47,7 +47,7 @@ port-db-system/
 │  └─ admin_helpers.php、admin_nav.php
 ├─ public/
 │  ├─ index.php、movements.php、analytics.php、map.php、login.php、logout.php
-│  ├─ api_gis.php              # 唯讀海域／礙航圖資 GeoJSON 端點
+│  ├─ api_gis.php              # 唯讀海域／礙航／官方港界 GeoJSON 端點
 │  └─ api_live.php             # 唯讀即時資料 JSON 端點（階段 7C-3）
 ├─ admin/
 │  ├─ index.php、import_sync.php、vessels.php、berths.php、allocations.php
@@ -59,8 +59,9 @@ port-db-system/
 │  ├─ migration_stage8b_multiport.sql        # 8B 只增不改遷移（port_cwa_stations／port_data_sources 等）
 │  ├─ migration_stage8c1_enable_sources.sql  # 8C-1 只增不改遷移（新港來源啟用）
 │  ├─ migration_stage8d_data_polish.sql      # 8D 冪等資料更新（4 備援浮標站、161494 空 placeholder；零 DDL）
+│  ├─ official_port_boundaries.geojson       # 8E 官方 7 大國際商港水域界線（WGS84，FeatureCollection；受版控）
 │  ├─ port_db_latest.sql       # 目前 18 表最新快照（大檔，已 gitignore；舊 16 表階段 7C-3 另存 port_db_stage7c3_16tables.sql）
-│  ├─ port_db_before_*.sql     # 各階段前置備份（含 stage8b／stage8c1／stage8c2／stage8d，已 gitignore）
+│  ├─ port_db_before_*.sql     # 各階段前置備份（含 stage8b／stage8c1／stage8c2／stage8d／stage8e，已 gitignore）
 │  └─ raw/                     # 外部原始檔（已 gitignore，僅 .gitkeep 追蹤）
 ├─ scripts/
 │  ├─ run_sync_fast.bat、run_sync_scheduled.bat、run_sync_monthly.bat、run_sync_annual.bat、run_sync_daily.bat
@@ -152,7 +153,8 @@ port-db-system/
   - `marine`：呼叫 `includes/marine_helpers.php` 的動態 9 港 18 主站＋4 備援站最新有效實測、同時段 Open-Meteo 預報與差異（`latest_is_missing`、`all_missing`、`is_backup`、`station_role`、`primary_station_id` 等標記，缺測為 `null`；指定 `port` 時僅回傳該港）。主站優先；僅當主站無有效浮標值或最新時段浪高／海溫缺測且有備援站有效觀測時，改顯示備援站並明示「備援測站：…（距港心 … km）」，不冒充主站。
   - `latest_movements`：最新公開船舶動態（船名、IMO、港口、方向／類型標籤、狀態、碼頭、前後港、表定／實際時間、延遲分鐘／等級、來源標籤；無內部帳號或稽核欄位）。
   - `last_sync`：各公開資料來源最近一次 `SUCCESS` 時間（排除 `TEST_FAILURE:*`；僅來源標籤與時間戳，不含 `error_message` 或 URL）。
-- **海域圖資端點**：`GET /port-db-system/public/api_gis.php`（唯讀 GeoJSON；`layer=notices|reefs`、`port=ALL|{9 港代碼}`、`notices` 另支援 `active=1|0`）；`port=ALL` 時最多 300 筆並標記 `truncated=true`，指定港口時依 `near_port` 篩選且不受 300 筆上限；非法 `layer`／`port`／`active` 回傳 HTTP `400` JSON。
+- **海域圖資端點**：`GET /port-db-system/public/api_gis.php`（唯讀 GeoJSON；`layer=notices|reefs|boundaries`、`port=ALL|{9 港代碼}`、`notices` 另支援 `active=1|0`）；`port=ALL` 時最多 300 筆並標記 `truncated=true`，指定港口時依 `near_port` 篩選且不受 300 筆上限；非法 `layer`／`port`／`active` 回傳 HTTP `400` JSON。
+  - `layer=boundaries`（階段 8E）：讀取受版控的 `database/official_port_boundaries.geojson`（FeatureCollection，WGS84 `[lng, lat]`），依 `properties.port_code` 篩選；每 Feature 含 `port_code`、`port_name_zh`、`geometry_type_note`、`vertex_order`、`raw_points_dms`、`source_title`、`source_note`。7 大國際商港（高雄、基隆、臺北、臺中、花蓮、蘇澳、安平）之官方公告僅列海側界線座標，故以開放折線呈現（端點接回海岸，非封閉多邊形；基隆港因主港嘴與東側水域為兩組分離界線，採 `MultiLineString` 兩段）。此界線為法定商港管制界線，非 TSS 分道航行區或錨泊區。`port=TWBDA`／`port=TWMZG` 為國內商港、未列入航港局國際商港區域座標公告，回傳 HTTP `200` 空 `features` 並附 `meta.note` 說明；`port=ALL` 回傳 7 筆。`database/official_port_boundaries.geojson` 受 `.htaccess`／RewriteRule 保護，HTTP 直接存取回傳 `403`，僅透過 API 提供。
 - **每 60 秒免 F5 自動刷新**（`assets/js/live-refresh.js`，套用於 `public/index.php` 與 `public/movements.php`）：
   - 狀態列提供「自動更新中（每 60 秒）」、「上次更新：HH:MM:SS」、「立即更新」與「暫停自動更新／繼續自動更新」切換；首次載入仍由 PHP SSR 完整輸出 HTML，無 JS 亦可正常瀏覽。
   - 每 60 秒呼叫 `public/api_live.php`（依頁面港口參數帶入 `port`）；`document.visibilitychange` 偵測分頁隱藏時暫停輪詢，切回前景且距上次更新超過 60 秒立即補抓一次；具 in-flight guard 防止併發重複請求。
@@ -258,9 +260,10 @@ C:\xampp\php\php.exe C:\xampp\htdocs\port-db-system\scripts\backfill_vessels_996
 - **43488／43479 固定年度資源提醒**：114 年（2025）資源僅涵蓋 2025 年；新年度需先確認官方資源 ID，再更新來源設定。
 - **一次性手動回補（不在排程）**：113 年（2024）雙港門哨（`scripts/backfill_gate_113.php`）與 99641 船舶船籍（`scripts/backfill_vessels_99641.php`）僅供人工執行，均未納入 5 個 Windows 工作排程；`--dry-run` 只驗證、不覆蓋 raw、不寫 DB／`sync_logs`。
 - **21 張健康卡片**：原 18 張保留（Fast 3 張：8157、16826、16826_in；Hourly 5 張：17017、17018、Open-Meteo、CWA 海象浮標 O-B0076-001、CWA 潮位站 O-B0075-001；Monthly 4 張：8365、8368、8369、8366；Annual 5 張：43488、43479、100783、73218、49099；Daily 1 張：179037）＋階段 8C-2 新增 3 張 7 港 tpnet 彙總群組卡（T5 進港預報／T6 進港實際／T7 出港實際，各彙整 7 港來源與臺中 LOCAL）。43479 卡片註記「114 年／2025 固定年度資源」；179037 逾 36 小時顯示「待更新」、49099 逾 110 天顯示「建議更新」；CWA 兩張卡片逾 3 小時未成功顯示「待更新」。
-- **真實海域圖資與海氣象實測說明**：`navigation_notices`（179037）與 `artificial_reefs`（49099）為官方 OpenData 同步之真實圖資，前台 `public/map.php` 透過唯讀端點 `public/api_gis.php`（階段 8C-2 已支援 ALL＋9 港白名單）動態載入（不將全部筆數內嵌 HTML）；`shipping_zones` 3 筆仍為示範範圍，圖例標示「示範航區範圍（待官方港區 TSS／錨區圖資）」。中央氣象署即時海況／潮位已併入 Hourly 串接（9 港 18 主站＋4 備援站共 22 站，O-B0076-001／O-B0075-001），前台首頁與統計頁提供「中央氣象署即時海況／潮位實測」對照區塊（與同時段 Open-Meteo 預報差異，缺測顯示「—／缺測」）；主站優先，僅當主站無有效浮標值或最新時段浪高／海溫缺測且有備援站有效觀測時，才改顯示備援並明確標示「備援測站：XXX（距港心 XX km）」與改用原因，不冒充主站；`public/api_live.php` 唯讀即時端點提供 9 港 `ports_summary`，並於首頁與船舶動態頁啟用每 60 秒免 F5 自動刷新（分頁隱藏暫停、in-flight guard、XSS 安全 DOM 更新）。
+- **真實海域圖資與海氣象實測說明**：`navigation_notices`（179037）與 `artificial_reefs`（49099）為官方 OpenData 同步之真實圖資，前台 `public/map.php` 透過唯讀端點 `public/api_gis.php`（階段 8C-2 已支援 ALL＋9 港白名單）動態載入（不將全部筆數內嵌 HTML）；`shipping_zones` 3 筆仍為示範範圍，圖例標示「示範航區範圍（3 筆，待官方 TSS／錨區圖資）」。階段 8E 新增「官方國際商港水域界線（7 港，航港局 WGS84）」可開關圖層，Popup 以安全 DOM（`createElement`／`textContent`）顯示頂點順序、界線說明與 DMS 座標來源；圖例明確區分官方 7 港界線與示範 3 筆航區、註明非法定 TSS／錨泊區，切換至布袋（TWBDA）或澎湖（TWMZG）時顯示國內商港未列入公告之友善無界線提示。中央氣象署即時海況／潮位已併入 Hourly 串接（9 港 18 主站＋4 備援站共 22 站，O-B0076-001／O-B0075-001），前台首頁與統計頁提供「中央氣象署即時海況／潮位實測」對照區塊（與同時段 Open-Meteo 預報差異，缺測顯示「—／缺測」）；主站優先，僅當主站無有效浮標值或最新時段浪高／海溫缺測且有備援站有效觀測時，才改顯示備援並明確標示「備援測站：XXX（距港心 XX km）」與改用原因，不冒充主站；`public/api_live.php` 唯讀即時端點提供 9 港 `ports_summary`，並於首頁與船舶動態頁啟用每 60 秒免 F5 自動刷新（分頁隱藏暫停、in-flight guard、XSS 安全 DOM 更新）。
 - **階段 8C-2 總結**：**18 張資料表**（全部 InnoDB／`utf8mb4_unicode_ci`）、**3 個 VIEW**、**4 個 TRIGGER**、**9 港動態白名單**（`includes/port_registry.php`）、**21 張健康卡片**（排除 `TEST_FAILURE:*`）、**9 港 × 外部資料來源登錄矩陣**、**5 層 Windows 工作排程**（Fast／Hourly／Monthly／Annual／Daily；未改同步邏輯與 `.bat`）全部運作正常；前台首頁、船舶動態、統計、地圖頁面與後台管理總覽／匯入與同步均可正常瀏覽，`scripts/verify_db.php` 全數通過（18/18 表、3/3 VIEW、4/4 TRIGGER）。
 - **階段 8D 精簡收尾強化**：零 DDL、不重跑 `database/schema.sql`，以冪等 `database/migration_stage8d_data_polish.sql` 新增 4 個 CWA 備援浮標站（22 站）並將 TWKEL `FERRY_HISTORY` 之 161494 登錄為 `EMPTY_PLACEHOLDER`；`sync_cwa_observations.php` 同步 22 站；前台首頁／統計頁與 `api_live.php`／`live-refresh.js` 支援主站優先與備援站誠實標示；`sync_gis_open_data.php` 將 49099「半徑 X 公尺」26 筆展開為 32 邊形（87 Polygon＋1 Point id 43），並支援 `--local-file=` 本地重跑模式；既有 16 筆示範碼頭、3 筆示範航區、4 筆 `TEST_FAILURE:*` 與 id 87 FAILED 紀錄均保留。
+- **階段 8E 官方港界與備援文案修正**：零 DDL（維持 18 表、3 VIEW、4 TRIGGER）、未重跑 `schema.sql`／`seed_demo.php`、未改同步排程 `.bat`；依交通部航港局〈我國國際商港區域（水域經緯度座標及港區界線）〉PDF 公告建立 `database/official_port_boundaries.geojson`（7 大國際商港、WGS84、保留 DMS 原文與頂點順序；基隆港兩段分離海側界線採 `MultiLineString`，其餘 6 港為開放 `LineString`，不臆造跨陸連線）；`public/api_gis.php` 新增 `?layer=boundaries`（沿用 `includes/port_registry.php` 驗證 9 港白名單；非法 layer／port 回 400；TWBDA／TWMZG 回 200 空 features 並附 `meta.note`）；`public/map.php` 新增可開關官方 7 港界線圖層、Popup、圖例區分示範航區與國內商港無界線提示；並修正備援測站改用原因重複「主站」字樣（例：`46778A；主站 WRA005 全數缺測`、`46757B；主站 C6F01 最新時段浪高與海溫缺測`），同步套用於 `includes/marine_helpers.php`、`public/index.php`、`public/analytics.php` 與 `assets/js/live-refresh.js`。
 - **中央氣象署 API 實測備註（2026-12-25）**：`O-B0076-001` 以 `https://opendata.cwa.gov.tw/fileapi/v1/opendataapi/O-B0076-001?downloadType=WEB&format=JSON`＋`Authorization` 標頭取得（追蹤官方 302 重導向至 S3，僅允許 HTTPS），內容為 84 站測站中繼資料（站名、經緯度、StationAttribute），`StationObsTimes` 全為 null、無數值；`O-B0075-001` 以 `https://opendata.cwa.gov.tw/api/v1/rest/datastore/O-B0075-001?format=JSON`＋`Authorization` 標頭取得，含 85 站逐時數值（每站 49 筆），`StationObsTime` 陣列非時間排序，程式解析後依時間排序並冪等寫入。缺測格式實測包含字串 `"None"`、`"-"`、欄位不存在及數值 -99／-999，一律清洗為 NULL；例如 `OAC004` 最新時段 2026-12-25 20:00 全數缺測、19:00 仍有浪高 3.0 m，前台會標示「最新時段全數缺測，改顯示最近有效觀測」。
 
 ### 實測技術備註
@@ -405,5 +408,5 @@ cmd /c "C:\xampp\mysql\bin\mysql.exe -u root --default-character-set=utf8mb4 por
 C:\xampp\php\php.exe C:\xampp\htdocs\port-db-system\scripts\verify_db.php
 ```
 
-- HTTP 快速檢查（唯讀）：`public/api_live.php`（`port=ALL` 與 9 港代碼皆 200、非法 `port`／超出範圍 `limit` 回 400、`ports_summary` 正常）、`public/api_gis.php`（`layer=notices|reefs`＋9 港白名單、非法 `port` 回 400）、`public/index.php`（預設、`?port=TWTXG`、`?port=TWBDA`）、`public/movements.php?port_id=10`（花蓮港；參數為 `ports.id` 整數）、`public/analytics.php`（單港／對照）、`public/map.php`、後台 `admin/index.php` 與 `admin/import_sync.php`（ADMIN／OPERATOR 200、VIEWER 403、未登入 302、無 CSRF POST 403、21 張健康卡片與 9 港來源矩陣）、`scripts/*.php`／`includes/*.php`／`config/config.local.php`／`.git`／備份 SQL（直接存取 403）。
+- HTTP 快速檢查（唯讀）：`public/api_live.php`（`port=ALL` 與 9 港代碼皆 200、非法 `port`／超出範圍 `limit` 回 400、`ports_summary` 正常）、`public/api_gis.php`（`layer=notices|reefs|boundaries`＋9 港白名單、非法 `port`／`layer` 回 400；`boundaries` 之 `port=ALL` 回 7 筆、TWBDA／TWMZG 回 200 空 features＋`meta.note`）、`public/index.php`（預設、`?port=TWTXG`、`?port=TWBDA`）、`public/movements.php?port_id=10`（花蓮港；參數為 `ports.id` 整數）、`public/analytics.php`（單港／對照）、`public/map.php`、後台 `admin/index.php` 與 `admin/import_sync.php`（ADMIN／OPERATOR 200、VIEWER 403、未登入 302、無 CSRF POST 403、21 張健康卡片與 9 港來源矩陣）、`scripts/*.php`／`includes/*.php`／`config/config.local.php`／`.git`／備份 SQL／`database/official_port_boundaries.geojson`（直接存取 403）。
 - 語法檢查：`C:\xampp\php\php.exe -d error_reporting=E_ALL -l <檔案>`（零語法錯誤與棄用警告）。

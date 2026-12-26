@@ -6,11 +6,14 @@ declare(strict_types=1);
  *
  * - GET public/api_gis.php?layer=notices&port=ALL|{9 港代碼}&active=1|0
  * - GET public/api_gis.php?layer=reefs&port=ALL|{9 港代碼}
+ * - GET public/api_gis.php?layer=boundaries&port=ALL|{9 港代碼}（階段 8E：官方 7 大國際商港水域界線）
  * - 僅回傳公開圖資欄位，不洩漏任何內部帳號或個資。
  * - 全部使用 PDO Prepared Statements；layer／port／active 皆以白名單驗證，非法參數回傳 HTTP 400 JSON。
  * - 階段 8C-2：port 白名單改由 includes/port_registry.php 動態讀取 ports（ALL＋9 港）。
  * - notices 僅回傳具合法 geometry 的公告；active=1 僅回傳未過期或 end_date 為 NULL 者；
  *   port=ALL 時最多回傳 300 筆（truncated=true），指定港口時依 near_port 篩選。
+ * - boundaries 讀取受版控的 database/official_port_boundaries.geojson（WGS84）；國內商港 TWBDA／TWMZG
+ *   回傳 HTTP 200 空 features 並附 meta.note 說明未列入航港局國際商港區域座標公告。
  */
 
 date_default_timezone_set('Asia/Taipei');
@@ -34,6 +37,7 @@ function api_gis_respond(int $status, array $payload): void
     $json = json_encode(
         $payload,
         JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE
+            | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
     );
     if ($json === false) {
         http_response_code(500);
@@ -65,11 +69,11 @@ if ($method !== 'GET') {
 
 $layerRaw = $_GET['layer'] ?? null;
 if (!is_string($layerRaw)) {
-    api_gis_error(400, '缺少或非法的 layer 參數；合法值：notices、reefs。');
+    api_gis_error(400, '缺少或非法的 layer 參數；合法值：notices、reefs、boundaries。');
 }
 $layer = trim($layerRaw);
-if (!in_array($layer, ['notices', 'reefs'], true)) {
-    api_gis_error(400, '不支援的 layer 參數；合法值：notices、reefs。');
+if (!in_array($layer, ['notices', 'reefs', 'boundaries'], true)) {
+    api_gis_error(400, '不支援的 layer 參數；合法值：notices、reefs、boundaries。');
 }
 
 $port = 'ALL';
@@ -117,6 +121,56 @@ if ($port !== 'ALL' && !in_array($port, $validPortCodes, true)) {
 }
 
 try {
+    if ($layer === 'boundaries') {
+        $boundaryPath = __DIR__ . '/../database/official_port_boundaries.geojson';
+        $boundaryRaw = @file_get_contents($boundaryPath);
+        if ($boundaryRaw === false) {
+            throw new RuntimeException('無法讀取官方港界 GeoJSON 檔案。');
+        }
+        $boundaryData = json_decode($boundaryRaw, true, 512, JSON_THROW_ON_ERROR);
+        if (
+            !is_array($boundaryData)
+            || ($boundaryData['type'] ?? '') !== 'FeatureCollection'
+            || !isset($boundaryData['features'])
+            || !is_array($boundaryData['features'])
+        ) {
+            throw new RuntimeException('官方港界 GeoJSON 格式錯誤。');
+        }
+
+        $boundaryFeatures = [];
+        foreach ($boundaryData['features'] as $feature) {
+            if (!is_array($feature) || ($feature['type'] ?? '') !== 'Feature') {
+                continue;
+            }
+            $props = $feature['properties'] ?? null;
+            if (!is_array($props) || !isset($props['port_code']) || !is_string($props['port_code'])) {
+                continue;
+            }
+            $featurePort = strtoupper(trim($props['port_code']));
+            if ($port !== 'ALL' && $featurePort !== $port) {
+                continue;
+            }
+            $boundaryFeatures[] = $feature;
+        }
+
+        if ($port === 'TWBDA') {
+            $boundaryNote = '布袋港（TWBDA）為國內商港，未列入交通部航港局國際商港區域座標公告，因此無官方水域界線資料。';
+        } elseif ($port === 'TWMZG') {
+            $boundaryNote = '澎湖港（TWMZG，馬公）為國內商港，未列入交通部航港局國際商港區域座標公告，因此無官方水域界線資料。';
+        } else {
+            $boundaryNote = '資料來源：交通部航港局〈我國國際商港區域（水域經緯度座標及港區界線）〉（WGS84）；本界線為法定商港管制界線，非 TSS 分道航行區或錨泊區，國內商港 TWBDA／TWMZG 未列入。';
+        }
+
+        api_gis_respond(200, [
+            'type' => 'FeatureCollection',
+            'layer' => 'boundaries',
+            'port' => $port,
+            'count' => count($boundaryFeatures),
+            'meta' => ['note' => $boundaryNote],
+            'features' => $boundaryFeatures,
+        ]);
+    }
+
     if ($layer === 'notices') {
         $where = ['geojson IS NOT NULL', 'geometry_type IS NOT NULL'];
         $params = [];

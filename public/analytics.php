@@ -602,7 +602,7 @@ require __DIR__ . '/../includes/header.php';
                     <div class="small">
                       <?php if ($isBackup): ?>
                         <?= h($obsTypeLabel) ?>：<span class="text-info-emphasis">備援測站：<?= h((string) ($row['station_name'] ?? '—')) ?>（距港心 <?= h(marine_format_value($row['distance_km'] ?? null, 2, ' km')) ?>）</span>
-                        <span class="text-muted">（<?= h((string) ($row['station_id'] ?? '—')) ?>；主站 <?= h((string) ($station['primary_station_id'] ?? '—')) ?> <?= h((string) ($station['fallback_reason_label'] ?? '主站無有效浮標值')) ?>）</span>
+                        <span class="text-muted">（<?= h((string) ($row['station_id'] ?? '—')) ?>；主站 <?= h((string) ($station['primary_station_id'] ?? '—')) ?> <?= h((string) ($station['fallback_reason_label'] ?? '無有效浮標值')) ?>）</span>
                       <?php else: ?>
                         <?= h($obsTypeLabel) ?>：<?= h((string) ($row['station_name'] ?? '—')) ?>
                         <span class="text-muted">（<?= h((string) ($row['station_id'] ?? '—')) ?>，距港心 <?= h(marine_format_value($row['distance_km'] ?? null, 2, ' km')) ?>）</span>
