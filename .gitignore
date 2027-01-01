@@ -17,5 +17,22 @@ logs/
 *.tmp_*
 .tmp_*
 *.tmp
+*.bak
 .DS_Store
 Thumbs.db
+
+# 環境變數檔（僅保留範例檔）
+.env
+.env.*
+!.env.example
+
+# 展示影片、字幕與錄影檔（禁止納入版控）
+*.mp4
+*.srt
+*.webm
+*.mov
+*.mkv
+port-db-demo/
+
+# 展示截圖暫存目錄（勿全域忽略 *.png / *.jpg，避免誤排除 UI 靜態圖資）
+screenshots/

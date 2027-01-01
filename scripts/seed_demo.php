@@ -33,6 +33,31 @@ function seed_fetch_id(PDO $pdo, string $sql, array $params = []): ?int
     return (int) $value;
 }
 
+$demoPasswordEnvs = [
+    'admin' => 'PORT_DB_DEMO_ADMIN_PASS',
+    'operator' => 'PORT_DB_DEMO_OPERATOR_PASS',
+    'viewer' => 'PORT_DB_DEMO_VIEWER_PASS',
+];
+
+$demoPasswords = [];
+$missingDemoEnv = [];
+foreach ($demoPasswordEnvs as $account => $envName) {
+    $envValue = getenv($envName);
+    if ($envValue === false || $envValue === '') {
+        $missingDemoEnv[] = $envName;
+        continue;
+    }
+    $demoPasswords[$account] = $envValue;
+}
+
+if ($missingDemoEnv !== []) {
+    fwrite(
+        STDERR,
+        '[seed_demo] 缺少環境變數：' . implode('、', $missingDemoEnv) . '；請設定後再執行（不提供預設密碼）。' . PHP_EOL
+    );
+    exit(1);
+}
+
 $pdo = db();
 $tz = new DateTimeZone('Asia/Taipei');
 $now = new DateTimeImmutable('now', $tz);
@@ -45,9 +70,9 @@ try {
     // 1. users（3 位示範帳號）
     // ================================================================
     $userSeed = [
-        ['username' => 'admin', 'password' => 'Admin@1234', 'display_name' => '系統管理員', 'role' => 'ADMIN'],
-        ['username' => 'operator', 'password' => 'Oper@1234', 'display_name' => '港灣營運人員', 'role' => 'OPERATOR'],
-        ['username' => 'viewer', 'password' => 'View@1234', 'display_name' => '資料檢視者', 'role' => 'VIEWER'],
+        ['username' => 'admin', 'password' => $demoPasswords['admin'], 'display_name' => '系統管理員', 'role' => 'ADMIN'],
+        ['username' => 'operator', 'password' => $demoPasswords['operator'], 'display_name' => '港灣營運人員', 'role' => 'OPERATOR'],
+        ['username' => 'viewer', 'password' => $demoPasswords['viewer'], 'display_name' => '資料檢視者', 'role' => 'VIEWER'],
     ];
     $userIds = [];
     $selUser = $pdo->prepare('SELECT id, password_hash, display_name, role, is_active FROM users WHERE username = :username LIMIT 1');
