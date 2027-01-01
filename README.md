@@ -2,6 +2,41 @@
 
 本專案為**純資料庫系統**（原生 PHP + MariaDB，無 AI／LLM、無 Composer／Node 套件），階段 8 已擴充為**動態 9 港**（高雄港、基隆港、臺北港、臺中港、花蓮港、蘇澳港、安平港、布袋港、澎湖港（馬公）），港口白名單統一由 `includes/port_registry.php` 讀取 `ports` 表。整合港務 OpenData（既有 8157／16826／16826_in／17017／17018 船舶動態＋7 港 tpnet type=5／6／7 進港預報／進港實際／出港實際、8365／8368／8369／8366 月營運統計、43488／43479 既有雙港與 43480／43489／43490／157870 門哨進出車輛年報、100783／73218 既有雙港與 8133／67140 碼頭設施）、免金鑰真實海域與礙航圖資（179037 航船布告 GeoJSON、49099 人工魚礁禁漁區）、依交通部航港局 PDF 公告建立之 7 大國際商港官方水域界線 GeoJSON（階段 8E，WGS84；國內商港布袋／澎湖未列入公告）、9 港 Open-Meteo 海氣象預報與 9 港 18 主站＋4 備援浮標站（共 22 站）中央氣象署即時海況／潮位觀測（O-B0076-001 測站中繼資料、O-B0075-001 數值實測；主站優先、必要時明示備援測站），並以 99641（交通部航港局船舶動態）一次性回補既有船舶船籍欄位；提供前台資料查詢、圖表、地圖、每 60 秒免 F5 自動刷新（唯讀端點 `public/api_live.php`，含 9 港 `ports_summary`）與後台維運管理（21 張健康卡片＋9 港 × 外部資料來源登錄矩陣）。
 
+## 實機畫面預覽
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/01-login.jpg" alt="系統登入頁" /><br />
+      <sub><b>系統登入頁</b> — 港口插畫背景與磨砂玻璃卡片</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/02-home-overview.jpg" alt="首頁 9 港總覽" /><br />
+      <sub><b>首頁總覽</b> — 9 座商港切換與即時 KPI</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/03-map-gis.jpg" alt="GIS 航道與水域地圖" /><br />
+      <sub><b>GIS 地圖</b> — 7 港官方水域界線與碼頭圖層</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/04-analytics.jpg" alt="營運統計分析" /><br />
+      <sub><b>營運分析</b> — 2001-01～2026-11 月營運趨勢圖</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/05-admin-health.jpg" alt="後台排程健康監控" /><br />
+      <sub><b>排程健康卡</b> — 5 層自動化排程 21/21 綠卡</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/06-admin-audit.jpg" alt="不可變稽核日誌" /><br />
+      <sub><b>稽核紀錄</b> — MariaDB Trigger 不可變異動日誌</sub>
+    </td>
+  </tr>
+</table>
+
 ## 執行環境
 
 - **XAMPP**（Apache + MariaDB 10.11），資料庫名稱：`port_db`
