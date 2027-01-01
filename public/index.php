@@ -427,7 +427,7 @@ $delayChartPayload = [
 
 require __DIR__ . '/../includes/header.php';
 ?>
-<div class="port-hero mb-4">
+<div class="port-hero hero-banner-harbor mb-4">
   <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-start gap-3">
     <div>
       <h1>港灣營運儀表板</h1>

@@ -40,6 +40,7 @@ $roleLabels = [
 ];
 
 $fullTitle = $pageTitle !== '' ? $pageTitle . ' | ' . SITE_NAME : SITE_NAME;
+$bodyClass = trim('d-flex flex-column min-vh-100 bg-system-harbor ' . (string) ($pageBodyClass ?? ''));
 ?>
 <!doctype html>
 <html lang="zh-Hant-TW">
@@ -54,7 +55,7 @@ $fullTitle = $pageTitle !== '' ? $pageTitle . ' | ' . SITE_NAME : SITE_NAME;
   <?php endif; ?>
   <link rel="stylesheet" href="<?= h(BASE_URL . '/assets/css/style.css') ?>">
 </head>
-<body class="d-flex flex-column min-vh-100">
+<body class="<?= h($bodyClass) ?>">
 <nav class="navbar navbar-expand-lg navbar-dark port-navbar sticky-top">
   <div class="container">
     <a class="navbar-brand d-flex align-items-center gap-2" href="<?= h(BASE_URL . '/public/index.php') ?>">

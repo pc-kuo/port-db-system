@@ -45,11 +45,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 }
 
 $pageTitle = '會員登入';
+$pageBodyClass = 'port-login-page';
 require __DIR__ . '/../includes/header.php';
 ?>
-<div class="row justify-content-center">
+<div class="row justify-content-center port-login-row">
   <div class="col-12 col-sm-10 col-md-7 col-lg-5">
-    <div class="card port-card port-login-card">
+    <div class="card glass-card port-card port-login-card">
       <div class="card-body p-4 p-md-5">
         <div class="text-center mb-3">
           <span class="port-login-icon"><i class="bi bi-shield-lock"></i></span>

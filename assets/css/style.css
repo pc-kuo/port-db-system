@@ -820,3 +820,127 @@ a.port-module-card:focus {
 .port-live-indicator.is-error::before {
   background: #ea580c;
 }
+
+/* =====================================================================
+   系統專屬港口插畫背景與磨砂玻璃卡片
+   ===================================================================== */
+
+/* 系統專屬港口插畫背景 */
+.bg-system-harbor {
+  background-color: #e8f4fb;
+  background-image: url('../images/system-bg.jpeg');
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+}
+
+/* 非登入頁加上柔和白色漸層遮罩，提升表格、地圖與圖表可讀性 */
+body.bg-system-harbor:not(.port-login-page) {
+  background-image: linear-gradient(rgba(248, 251, 255, 0.55), rgba(248, 251, 255, 0.68)), url('../images/system-bg.jpeg');
+}
+
+/* 磨砂玻璃質感卡片 */
+.glass-card {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  box-shadow: 0 8px 32px 0 rgba(15, 23, 42, 0.08);
+  border-radius: 16px;
+  color: #0F172A;
+}
+
+.port-login-card.glass-card {
+  border-top: 4px solid var(--port-gold-400);
+}
+
+.port-login-page {
+  color: #0F172A;
+}
+
+.port-login-page main {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.port-login-page .port-login-card {
+  color: #0F172A;
+}
+
+.port-login-page .port-login-card .text-muted {
+  color: #475569 !important;
+}
+
+.port-login-page .port-login-card .form-label {
+  color: #0F172A;
+  font-weight: 600;
+}
+
+.port-login-page .port-login-card .form-control {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: #94A3B8;
+  color: #0F172A;
+}
+
+.port-login-page .port-login-card .form-control:focus {
+  border-color: #1D4ED8;
+  box-shadow: 0 0 0 0.2rem rgba(29, 78, 216, 0.18);
+}
+
+.port-login-page .port-login-card .btn-port-primary {
+  background: #1D4ED8;
+  border: 1px solid #1D4ED8;
+  color: #ffffff;
+}
+
+.port-login-page .port-login-card .btn-port-primary:hover,
+.port-login-page .port-login-card .btn-port-primary:focus {
+  background: #1E40AF;
+  border-color: #1E40AF;
+  color: #ffffff;
+}
+
+.port-login-page .port-login-card a {
+  color: #1D4ED8;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.port-login-page .port-login-card a:hover,
+.port-login-page .port-login-card a:focus {
+  color: #1E3A8A;
+}
+
+/* 首頁 Hero Banner 橫幅（純半透明玻璃漸層底，避免與頁面背景重影） */
+.hero-banner-harbor {
+  background: linear-gradient(rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.9));
+  border-radius: 16px;
+  border: 1px solid rgba(191, 227, 247, 0.5);
+  color: #0F172A;
+}
+
+.hero-banner-harbor h1 {
+  color: #0F172A;
+}
+
+.hero-banner-harbor p {
+  color: #334155;
+}
+
+.hero-banner-harbor .badge {
+  color: #0F172A !important;
+  background-color: rgba(255, 255, 255, 0.9) !important;
+}
+
+@media (max-width: 768px) {
+  .bg-system-harbor {
+    background-attachment: scroll;
+  }
+
+  .port-login-page main {
+    justify-content: flex-start;
+  }
+}
